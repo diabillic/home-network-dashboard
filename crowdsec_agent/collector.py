@@ -24,6 +24,10 @@ from .store import Store, decision_rows
 log = logging.getLogger(__name__)
 
 OVERLAP = 3600
+SLICE = 86400  # a backfill reads this much history per request
+SLICE_OVERLAP = 300  # slice edges are relative to LAPI's clock, which moves between requests
+BACKFILL_TIMEOUT = 180
+MAX_SLICES = 1  # per cycle: slices x BACKFILL_TIMEOUT must stay inside the sync beat window (__main__.SYNC_GRACE)
 PRUNE_EVERY = 86400
 
 
@@ -84,17 +88,46 @@ class Collector:
         return findings, cleared
 
     def _sync_alerts(self, now: float) -> None:
-        last = self.state["progress"].get("synced_at")
+        progress = self.state["progress"]
+        last = progress.get("synced_at")
         if last and self.store.count():
             since = now - last + OVERLAP
         else:
             since = self.cfg.history_days * 86400
-        alerts = self.lapi.alerts(since_seconds=int(since))
-        stored = self.store.upsert(alerts, now)
+        if since > SLICE or progress.get("backfill_at"):
+            stored, done = self._backfill(now, since)
+            if not done:  # the rest next cycle, from backfill_at
+                log.info("Backfilled %d alert(s); more history to read", stored)
+                return
+        else:
+            stored = self.store.upsert(self.lapi.alerts(since_seconds=int(since)), now)
         active = self.lapi.alerts(active=True)
         self.snapshot.update(decisions=decision_rows(active, now), decisionsAt=now)
         self.state.mark("progress", "synced_at", now)
         log.debug("Synced %d alert(s) from the last %ds; %d with active decisions", stored, since, len(active))
+
+    def _backfill(self, now: float, since: float) -> tuple[int, bool]:
+        """Read a long stretch a day at a time, oldest first. backfill_at is the time stored up to, kept in
+        the state so a failed or interrupted run resumes there instead of starting over."""
+        progress, stored, slices = self.state["progress"], 0, 0
+        cursor = progress.get("backfill_at") or now - since
+        progress["backfill_at"] = cursor
+        while cursor < now:
+            if slices >= MAX_SLICES:
+                return stored, False
+            slices += 1
+            end = min(cursor + SLICE, now)
+            alerts = self.lapi.alerts(since_seconds=int(now - cursor + SLICE_OVERLAP),
+                                      until_seconds=None if end >= now else int(now - end),
+                                      timeout=BACKFILL_TIMEOUT)
+            stored += self.store.upsert(alerts, now)
+            cursor = progress["backfill_at"] = end
+            try:
+                self.state.save()  # progress survives a crash; the cycle end saves it too
+            except OSError as exc:
+                log.warning("Couldn't save backfill progress: %s", exc)
+        progress.pop("backfill_at", None)
+        return stored, True
 
     def _outage(self, key: str, what: str, error: Exception | None, now: float,
                 findings: list[Finding], cleared: list[str]) -> None:

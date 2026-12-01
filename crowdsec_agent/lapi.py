@@ -41,11 +41,11 @@ class Lapi:
         if not self.token:
             raise LapiError("login answered without a token")
 
-    def _get(self, path: str, params: dict) -> object:
+    def _get(self, path: str, params: dict, timeout: float | None = None) -> object:
         for attempt in (1, 2):
             if not self.token:
                 self.login()
-            resp = self.http.get(f"{self.url}{path}", params=params, timeout=self.timeout,
+            resp = self.http.get(f"{self.url}{path}", params=params, timeout=timeout or self.timeout,
                                  headers={"Authorization": f"Bearer {self.token}"})
             if resp.status_code == 401 and attempt == 1:  # token expired
                 self.token = ""
@@ -54,15 +54,19 @@ class Lapi:
             return resp.json()
         raise LapiError("unauthorized after logging in again")
 
-    def alerts(self, since_seconds: int | None = None, active: bool = False) -> list[dict]:
-        """Alerts started in the last `since_seconds` (all when None); only those with an active
-        decision when `active`. Simulated alerts are included (they're flagged)."""
+    def alerts(self, since_seconds: int | None = None, active: bool = False, until_seconds: int | None = None,
+               timeout: float | None = None) -> list[dict]:
+        """Alerts started in the last `since_seconds` (all when None) and, with `until_seconds`, no later
+        than that long ago; only those with an active decision when `active`. Simulated alerts are
+        included (they're flagged)."""
         params = {"include_capi": "false", "simulated": "true", "limit": "0"}
         if since_seconds is not None:
             params["since"] = f"{max(1, int(since_seconds))}s"
+        if until_seconds is not None:
+            params["until"] = f"{max(1, int(until_seconds))}s"
         if active:
             params["has_active_decision"] = "true"
-        return self._get("/v1/alerts", params) or []
+        return self._get("/v1/alerts", params, timeout) or []
 
     def healthy(self) -> bool:
         try:

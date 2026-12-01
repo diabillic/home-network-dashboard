@@ -56,6 +56,7 @@ def overview(store: Store, snapshot: Snapshot, hours: int, info: dict) -> dict:
 def make_handler(store: Store, snapshot: Snapshot, password: str, max_hours: int, info: dict):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 10  # a stalled client mustn't hold a thread forever
         server_version = "crowdsec-dashboard"
         sys_version = ""
 

@@ -11,7 +11,6 @@ import re
 import sqlite3
 import threading
 import time
-from collections import Counter
 from datetime import datetime, timezone
 
 from .lapi import go_duration
@@ -37,6 +36,8 @@ COLUMNS = ("uuid", "id", "created_at", "scenario", "kind", "message", "machine",
            "lat", "lon", "detail")
 # Left out of alert lists: the detail is fetched per alert (/api/alert), and the machine is in it.
 LIST_SKIP = ("machine", "detail")
+# Columns the alert filter searches (case-insensitive substring).
+SEARCH = ("ip", "value", "scenario", "cn", "as_name", "as_number", "target", "uri", "message")
 # The detail keeps this many events per alert (an alert can carry hundreds) and trims long values.
 DETAIL_EVENTS, DETAIL_VALUE = 20, 500
 # How far back the live feed looks: a first sync stores weeks of alerts at once, and those aren't news.
@@ -212,6 +213,7 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.Lock()
+        self.db.execute("PRAGMA journal_mode=WAL")  # readers don't block the sync's writes
         with self.lock, self.db:
             self.db.executescript(SCHEMA)
             have = {r[1] for r in self.db.execute("PRAGMA table_info(alerts)")}
@@ -240,14 +242,22 @@ class Store:
         with self.lock, self.db:
             return self.db.execute("DELETE FROM alerts WHERE created_at < ?", (cutoff,)).rowcount
 
-    def _since(self, hours: int, now: float) -> list[sqlite3.Row]:
+    def _query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self.lock:
-            return self.db.execute("SELECT * FROM alerts WHERE created_at >= ? ORDER BY created_at DESC",
-                                   (now - hours * 3600,)).fetchall()
+            return self.db.execute(sql, args).fetchall()
+
+    def _top(self, expr: str, hours: int, now: float, n: int = 10) -> list[dict]:
+        """The `n` most common non-empty values of the SQL expression, ties by most recent first (as a
+        newest-first Counter would)."""
+        rows = self._query(f"SELECT {expr} AS k, COUNT(*) AS n FROM alerts WHERE created_at >= ? "
+                           f"AND coalesce({expr}, '') <> '' GROUP BY k ORDER BY n DESC, MAX(created_at) DESC LIMIT ?",
+                           (now - hours * 3600, n))
+        return [{"name": r["k"], "count": r["n"]} for r in rows]
 
     def summary(self, hours: int, now: float | None = None) -> dict:
         now = now or time.time()
-        rows = self._since(hours, now)
+        cutoff = now - hours * 3600
+        rows = self._query("SELECT created_at, kind FROM alerts WHERE created_at >= ?", (cutoff,))
         width = bucket_seconds(hours)
         # Buckets aligned to local time, so daily bars start at midnight where the agent runs.
         offset = datetime.fromtimestamp(now).astimezone().utcoffset().total_seconds()
@@ -260,27 +270,30 @@ class Store:
             if 0 <= i < len(starts):
                 series["waf" if r["kind"] == "waf" else "scenario"][i] += 1
 
-        def top(key, n=10) -> list[dict]:
-            counts = Counter(r[key] for r in rows if r[key])
-            return [{"name": k, "count": v} for k, v in counts.most_common(n)]
-
-        countries = Counter(r["cn"] for r in rows if r["cn"])
-        as_names = Counter(f"{r['as_name']} (AS{r['as_number']})" if r["as_number"] else r["as_name"]
-                           for r in rows if r["as_name"])
+        t = self._query(
+            "SELECT COUNT(*) AS total, "
+            "COUNT(DISTINCT coalesce(nullif(value, ''), nullif(ip, ''), '')) AS sources, "
+            "COUNT(DISTINCT nullif(cn, '')) AS countries, "
+            "coalesce(SUM(coalesce(decision, '') <> ''), 0) AS decided, "
+            "coalesce(SUM(kind = 'waf'), 0) AS waf, "
+            "coalesce(SUM(coalesce(simulated, 0) <> 0), 0) AS simulated "
+            "FROM alerts WHERE created_at >= ?", (cutoff,))[0]
         return {
             "hours": hours,
-            "total": len(rows),
-            "uniqueSources": len({r["value"] or r["ip"] for r in rows}),
-            "countries": len(countries),
-            "withDecision": sum(1 for r in rows if r["decision"]),
-            "waf": sum(1 for r in rows if r["kind"] == "waf"),
-            "simulated": sum(1 for r in rows if r["simulated"]),
+            "total": t["total"],
+            "uniqueSources": t["sources"],
+            "countries": t["countries"],
+            "withDecision": t["decided"],
+            "waf": t["waf"],
+            "simulated": t["simulated"],
             "timeline": {"bucketSeconds": width, "starts": starts, "series": series},
-            "topCountries": [{"name": k, "count": v} for k, v in countries.most_common(10)],
-            "topScenarios": top("scenario"),
-            "topAS": [{"name": k, "count": v} for k, v in as_names.most_common(10)],
-            "topTargets": top("target"),
-            "topSources": top("ip"),
+            "topCountries": self._top("cn", hours, now),
+            "topScenarios": self._top("scenario", hours, now),
+            "topAS": self._top("CASE WHEN coalesce(as_name, '') = '' THEN NULL "
+                               "WHEN coalesce(as_number, '') <> '' THEN as_name || ' (AS' || as_number || ')' "
+                               "ELSE as_name END", hours, now),
+            "topTargets": self._top("target", hours, now),
+            "topSources": self._top("ip", hours, now),
         }
 
     def map(self, hours: int, now: float | None = None) -> dict:
@@ -343,17 +356,24 @@ class Store:
         """One page of the alerts matching `query`, newest first, and how many match in all."""
         now = now or time.time()
         q = query.strip().lower()
-        named = countries_named(q)
-        out, total = [], 0
-        for r in self._since(hours, now):
-            if q and (r["cn"] or "").upper() not in named and not any(q in str(r[c] or "").lower() for c in
-                             ("ip", "value", "scenario", "cn", "as_name", "as_number", "target", "uri", "message")):
-                continue
-            if offset <= total < offset + limit:
-                item = {c: r[c] for c in COLUMNS if c not in LIST_SKIP}
-                if detail:
-                    item["machine"] = r["machine"]
-                    item["detail"] = json.loads(r["detail"]) if r["detail"] else None
-                out.append(item)
-            total += 1
+        where, args = "created_at >= ?", [now - hours * 3600]
+        if q:
+            named = sorted(countries_named(q))
+            hits = [f"instr(lower(coalesce(CAST({c} AS TEXT), '')), ?) > 0" for c in SEARCH]
+            args += [q] * len(hits)
+            if named:
+                hits.append(f"upper(coalesce(cn, '')) IN ({', '.join('?' * len(named))})")
+                args += named
+            where += f" AND ({' OR '.join(hits)})"
+        total = self._query(f"SELECT COUNT(*) FROM alerts WHERE {where}", tuple(args))[0][0]
+        cols = [c for c in COLUMNS if c not in LIST_SKIP] + (["machine", "detail"] if detail else [])
+        rows = self._query(f"SELECT {', '.join(cols)} FROM alerts WHERE {where} ORDER BY created_at DESC "
+                           "LIMIT ? OFFSET ?", (*args, limit, offset))
+        out = []
+        for r in rows:
+            item = {c: r[c] for c in COLUMNS if c not in LIST_SKIP}
+            if detail:
+                item["machine"] = r["machine"]
+                item["detail"] = json.loads(r["detail"]) if r["detail"] else None
+            out.append(item)
         return {"alerts": out, "total": total, "offset": offset}

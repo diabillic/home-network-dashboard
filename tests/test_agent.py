@@ -253,8 +253,9 @@ class FakeLapi:
     def __init__(self, alerts=(), active=(), fail=None):
         self.alerts_data, self.active, self.fail, self.calls = list(alerts), list(active), fail, []
 
-    def alerts(self, since_seconds=None, active=False):
+    def alerts(self, since_seconds=None, active=False, until_seconds=None, timeout=None):
         self.calls.append((since_seconds, active))
+        self.slices = getattr(self, "slices", []) + [(since_seconds, until_seconds, timeout)]
         if self.fail:
             raise self.fail
         return self.active if active else self.alerts_data
@@ -274,18 +275,54 @@ def collector(tmp_path, lapi, metrics_text=METRICS, **kw):
     return Collector(c, lapi, store, state, snap, fetch_metrics=fetch), state, store, snap
 
 
-def test_collector_backfills_then_reads_increments(tmp_path):
+def test_collector_backfills_then_reads_increments(tmp_path, monkeypatch):
+    monkeypatch.setattr("crowdsec_agent.collector.MAX_SLICES", 99)
     lapi = FakeLapi(alerts=[alert(1)], active=[alert(1, decision=BAN)])
     col, state, store, snap = collector(tmp_path, lapi, history_days=30)
     assert col.run(NOW) == ([], [])
-    assert lapi.calls[0] == (30 * 86400, False) and lapi.calls[1] == (None, True)
+    assert len(lapi.calls) == 31 and lapi.calls[-1] == (None, True)  # a day per request, then the active ones
+    assert lapi.slices[0][0] > 30 * 86400 and lapi.slices[0][1] == 29 * 86400 and lapi.slices[0][2] > 30
+    assert lapi.slices[-2][1] is None and "backfill_at" not in state["progress"]
     assert store.count() == 1
     view = snap.view()
     assert view["lapi"]["ok"] and len(view["decisions"]) == 1
     assert view["metrics"]["data"]["decisions"]["total"] == 19004
 
     col.run(NOW + 60)
-    assert lapi.calls[2] == (60 + 3600, False)
+    assert lapi.calls[31] == (60 + 3600, False)
+
+
+def test_collector_backfill_is_capped_per_cycle_and_resumes(tmp_path, monkeypatch):
+    monkeypatch.setattr("crowdsec_agent.collector.MAX_SLICES", 2)
+    lapi = FakeLapi(alerts=[alert(1)])
+    col, state, store, snap = collector(tmp_path, lapi, history_days=5)
+    col.run(NOW)
+    assert len(lapi.calls) == 2 and state["progress"]["backfill_at"] == NOW - 3 * 86400
+    assert "synced_at" not in state["progress"]  # not done: no active-decision read yet
+    col.run(NOW + 1)
+    col.run(NOW + 2)
+    assert "backfill_at" not in state["progress"] and "synced_at" in state["progress"]
+    assert len([c for c in lapi.calls if not c[1]]) == 6 and lapi.calls[-1] == (None, True)
+
+
+def test_collector_backfill_resumes_after_a_failed_slice(tmp_path, monkeypatch):
+    monkeypatch.setattr("crowdsec_agent.collector.MAX_SLICES", 99)
+    class Flaky(FakeLapi):
+        def alerts(self, since_seconds=None, active=False, until_seconds=None, timeout=None):
+            if not active and len(self.calls) == 3 and not getattr(self, "failed", 0):
+                self.failed = 1
+                self.calls.append("failed")
+                raise LapiError("timeout")
+            return super().alerts(since_seconds, active, until_seconds, timeout)
+    lapi = Flaky(alerts=[alert(1)])
+    col, state, store, snap = collector(tmp_path, lapi, history_days=10)
+    col.run(NOW)
+    assert not snap.view()["lapi"]["ok"] and state["progress"]["backfill_at"] == NOW - 7 * 86400
+    assert "synced_at" not in state["progress"]
+    lapi.calls.clear()
+    col.run(NOW + 60)
+    assert snap.view()["lapi"]["ok"] and "backfill_at" not in state["progress"]
+    assert len([c for c in lapi.calls if not c[1]]) == 8  # the days left, not all ten again
 
 
 def test_collector_reports_outage_after_grace_and_recovery_once(tmp_path):
@@ -348,6 +385,7 @@ def test_lapi_logs_in_again_when_the_token_expires():
     lapi = Lapi("http://lapi.invalid:8080/", "dash", "pw", session=session)
     assert lapi.alerts(since_seconds=3600) == []
     assert session.params[0][0] == {"include_capi": "false", "simulated": "true", "limit": "0", "since": "3600s"}
+
     assert session.params[0][1]["Authorization"] == "Bearer t1"
     assert lapi.alerts(active=True) == [{"id": 1}]
     assert session.logins == 2 and session.params[2][1]["Authorization"] == "Bearer t2"
@@ -459,3 +497,25 @@ def test_undelivered_digest_is_retried(tmp_path):
     assert len(sent) == 2 and "reachable again" in sent[1] and "metrics unreachable" in sent[1]
     n.send([down])
     assert len(sent) == 2  # delivered: nothing is repeated
+
+
+def test_lapi_alerts_can_stop_at_an_upper_bound_with_its_own_timeout():
+    session = FakeSession([FakeResponse(200, [])])
+    Lapi("http://lapi.invalid:8080/", "dash", "pw", session=session).alerts(since_seconds=7200, until_seconds=3600, timeout=99)
+    assert session.params[0][0]["until"] == "3600s" and session.params[0][0]["since"] == "7200s"
+
+
+def test_store_page_filters_and_pages_in_sql_without_reading_detail(tmp_path):
+    store = Store(str(tmp_path / "p.db"))
+    store.upsert([alert(n, ago=60 * n, ip=f"198.51.100.{n}", cn="NL" if n % 2 else "US") for n in range(1, 8)], NOW)
+    page = store.page(24, "nl", limit=2, offset=1, now=NOW)
+    assert page["total"] == 4 and [a["id"] for a in page["alerts"]] == [3, 5]
+    assert store.page(24, "198.51.100.4", now=NOW)["total"] == 1
+    assert store.page(24, "100%", now=NOW)["total"] == 0  # a literal, not a wildcard
+    assert "detail" not in page["alerts"][0] and store.page(24, now=NOW, detail=True)["alerts"][0]["detail"]
+    seen = []
+    store.db.set_trace_callback(seen.append)
+    store.summary(24, NOW)
+    store.page(24, "nl", now=NOW)
+    assert seen and not any("SELECT *" in s or "detail" in s.split("FROM")[0] for s in seen if s.startswith("SELECT"))
+    assert store.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
