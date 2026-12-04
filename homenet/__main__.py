@@ -1,4 +1,4 @@
-"""Entry point: python -m crowdsec_agent [--once]"""
+"""Entry point: python -m homenet [--once]"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .notify import Notifier
 from .state import State
 from .store import Store
 
-log = logging.getLogger("crowdsec_agent")
+log = logging.getLogger("homenet")
 
 SYNC_GRACE = 5 * 60  # longest a sync (a first backfill of HISTORY_DAYS included) should take
 
@@ -119,7 +119,7 @@ def main() -> None:
         if cfg.bus_token and cfg.bus_port:
             # No destructive tools, so no approval channel is needed.
             serve_mcp("0.0.0.0", cfg.bus_port, cfg.bus_token, bus_tools(cfg, runtime, store, snapshot),
-                      "crowdsec-agent", Approvals("crowdsec", [], mode="client"))
+                      "homenet-dashboard", Approvals("crowdsec", [], mode="client"))
             health.endpoint("agent bus", f"http://127.0.0.1:{cfg.bus_port}/health")
     log.info("Starting: lapi=%s machine=%s metrics=%s poll=%ss retention=%sd dashboard=:%s auth=%s bus=%s",
              cfg.lapi_url, cfg.machine_id, cfg.metrics_url or "-", cfg.poll_seconds, cfg.retention_days,

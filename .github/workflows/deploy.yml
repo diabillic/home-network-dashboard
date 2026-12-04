@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-crowdsec-agent
+  group: deploy-homenet-dashboard
   cancel-in-progress: false
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
     runs-on: ${{ vars.PRIORITY == 'low' && fromJSON('["self-hosted", "low-priority"]') || fromJSON('["self-hosted", "proxmox"]') }}
     env:
       AGENT_HOST: ${{ vars.AGENT_HOST }}
-      AGENT_NAME: crowdsec-agent
+      AGENT_NAME: homenet-dashboard
       PRIORITY: ${{ vars.PRIORITY }}
       BUS_HOST_PORT: ${{ vars.BUS_HOST_PORT }}
       DASHBOARD_HOST_PORT: ${{ vars.DASHBOARD_HOST_PORT }}
@@ -75,7 +75,7 @@ jobs:
           [ -f Dockerfile ] || { echo "::error::no Dockerfile yet (dockerfile-agent generates it)"; exit 1; }
           case "${PRIORITY:-high}" in high|low) ;; *) echo "::error::PRIORITY must be high or low"; exit 1;; esac
           mkdir -p stage/context
-          cp -r crowdsec_agent requirements.txt Dockerfile .dockerignore stage/context/
+          cp -r homenet requirements.txt Dockerfile .dockerignore stage/context/
           (umask 077; : > stage/agent.env)
           for v in CROWDSEC_LAPI_URL CROWDSEC_METRICS_URL CROWDSEC_MACHINE_ID POLL_SECONDS HISTORY_DAYS RETENTION_DAYS \
                    DOWN_MINUTES RENOTIFY_HOURS DASHBOARD_PORT AGENT_BUS_PORT BOT_ALERT_URL AGENT_BUS_TOKEN \

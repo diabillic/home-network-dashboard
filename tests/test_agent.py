@@ -6,13 +6,13 @@ import urllib.request
 
 import pytest
 
-from crowdsec_agent import metrics as prom
-from crowdsec_agent.collector import Collector, Snapshot
-from crowdsec_agent.config import Config
-from crowdsec_agent.dashboard import serve
-from crowdsec_agent.lapi import Lapi, LapiError, go_duration
-from crowdsec_agent.state import State
-from crowdsec_agent.store import Store, decision_rows, row
+from homenet import metrics as prom
+from homenet.collector import Collector, Snapshot
+from homenet.config import Config
+from homenet.dashboard import serve
+from homenet.lapi import Lapi, LapiError, go_duration
+from homenet.state import State
+from homenet.store import Store, decision_rows, row
 
 NOW = 1_800_000_000.0
 
@@ -127,8 +127,8 @@ def test_alert_detail_keeps_timing_decisions_context_and_events(tmp_path):
 
 
 def test_alerts_tool_returns_compact_details(tmp_path):
-    from crowdsec_agent.__main__ import bus_tools
-    from crowdsec_agent.bus import Runtime
+    from homenet.__main__ import bus_tools
+    from homenet.bus import Runtime
 
     a = alert(1, kind="crowdsec", decision=BAN)
     a["events"] = [{"timestamp": iso(NOW - 60 + i), "meta": [{"key": "http_path", "value": f"/p{i}"},
@@ -232,7 +232,7 @@ def test_store_summary_upsert_and_prune(tmp_path):
 
 
 def test_country_names_match_by_word_start():
-    from crowdsec_agent.store import countries_named
+    from homenet.store import countries_named
     assert {"RU"} <= countries_named("russ") and "GB" in countries_named("kingdom")
     assert "US" in countries_named("us") and not {"AU", "BY", "RU"} & countries_named("us")
     assert countries_named("a") == set() and "HK" in countries_named("hong kong")
@@ -276,7 +276,7 @@ def collector(tmp_path, lapi, metrics_text=METRICS, **kw):
 
 
 def test_collector_backfills_then_reads_increments(tmp_path, monkeypatch):
-    monkeypatch.setattr("crowdsec_agent.collector.MAX_SLICES", 99)
+    monkeypatch.setattr("homenet.collector.MAX_SLICES", 99)
     lapi = FakeLapi(alerts=[alert(1)], active=[alert(1, decision=BAN)])
     col, state, store, snap = collector(tmp_path, lapi, history_days=30)
     assert col.run(NOW) == ([], [])
@@ -293,7 +293,7 @@ def test_collector_backfills_then_reads_increments(tmp_path, monkeypatch):
 
 
 def test_collector_backfill_is_capped_per_cycle_and_resumes(tmp_path, monkeypatch):
-    monkeypatch.setattr("crowdsec_agent.collector.MAX_SLICES", 2)
+    monkeypatch.setattr("homenet.collector.MAX_SLICES", 2)
     lapi = FakeLapi(alerts=[alert(1)])
     col, state, store, snap = collector(tmp_path, lapi, history_days=5)
     col.run(NOW)
@@ -306,7 +306,7 @@ def test_collector_backfill_is_capped_per_cycle_and_resumes(tmp_path, monkeypatc
 
 
 def test_collector_backfill_resumes_after_a_failed_slice(tmp_path, monkeypatch):
-    monkeypatch.setattr("crowdsec_agent.collector.MAX_SLICES", 99)
+    monkeypatch.setattr("homenet.collector.MAX_SLICES", 99)
     class Flaky(FakeLapi):
         def alerts(self, since_seconds=None, active=False, until_seconds=None, timeout=None):
             if not active and len(self.calls) == 3 and not getattr(self, "failed", 0):
@@ -422,7 +422,7 @@ def get(url, auth=None):
 def test_dashboard_serves_page_and_api(web):
     base = web()
     status, headers, body = get(base + "/")
-    assert status == 200 and b"<title>CrowdSec Dashboard</title>" in body
+    assert status == 200 and b"<title>Home Network Dashboard</title>" in body
     assert "script-src 'self'" in headers["Content-Security-Policy"]
     assert get(base + "/app.js")[0] == 200 and get(base + "/app.css")[0] == 200
     data = json.loads(get(base + "/api/overview?hours=24")[2])
@@ -471,20 +471,20 @@ def test_config_from_env(monkeypatch, tmp_path):
 
 
 def test_discord_posts_are_sent_under_the_agents_own_name(monkeypatch):
-    from crowdsec_agent import notice
+    from homenet import notice
 
     posted = []
     monkeypatch.setattr(notice, "_post_webhook", lambda url, payload: posted.append(payload) or True)
     url = "https://discord.com/api/webhooks/" + "1/fake-TOKEN"  # split so secret scanners don't flag it
     assert notice.Outbox([url]).send(notice.Message("hi"))
     notice.Outbox([url], username="Someone else").send(notice.Message("hi"))
-    assert [p["username"] for p in posted] == ["crowdsec-agent", "Someone else"]
+    assert [p["username"] for p in posted] == ["homenet", "Someone else"]
     assert posted[0]["avatar_url"].endswith("/png/crowdsec.png")
 
 
 def test_undelivered_digest_is_retried(tmp_path):
-    from crowdsec_agent.findings import Finding
-    from crowdsec_agent.notify import Notifier
+    from homenet.findings import Finding
+    from homenet.notify import Notifier
     st = State(str(tmp_path / "s.json"))
     n = Notifier([], 12, st)
     sent, ok = [], [False]

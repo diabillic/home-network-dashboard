@@ -108,7 +108,7 @@ def make_handler(store: Store, snapshot: Snapshot, password: str, max_hours: int
                 return self._json(200, {"ok": True})
             if not self._authorized():
                 return self._send(401, b"authentication required", "text/plain",
-                                  {"WWW-Authenticate": 'Basic realm="CrowdSec dashboard", charset="UTF-8"'})
+                                  {"WWW-Authenticate": 'Basic realm="Home network dashboard", charset="UTF-8"'})
             params = parse_qs(url.query)
             try:
                 if url.path in STATIC:

@@ -1,6 +1,8 @@
-# crowdsec-dashboard-agent
+# home-network-dashboard
 
-A small service that runs a local web dashboard for a [CrowdSec](https://crowdsec.net) instance:
+A small service that runs a local web dashboard for a home network: a full-screen live map of
+incoming connections and blocked threats for a wall screen (`/wall`, see below), and an analytics
+dashboard for a [CrowdSec](https://crowdsec.net) instance:
 alerts over time, where attacks come from (countries, networks, IPs), which scenarios and AppSec
 rules fire, what your sites are hit with, active bans, blocklist sizes, and whether every log source
 is actually being parsed. It keeps its own alert history, so the dashboard can show 90 days even
@@ -86,7 +88,7 @@ The agent never needs `api.server.trusted_ips`: that only matters for deleting a
 
 When the Local API or the metrics endpoint has failed for `DOWN_MINUTES`, the agent sends one message
 to `NOTIFY_URLS`, repeated every `RENOTIFY_HOURS` while it lasts, and a "reachable again" message
-when it recovers. Discord webhooks get embeds, and the sender is shown as `crowdsec-agent`. The
+when it recovers. Discord webhooks get embeds, and the sender is shown as `homenet`. The
 dashboard keeps showing the stored history while CrowdSec is down.
 
 ## Deployment
@@ -96,7 +98,7 @@ Every push to `main` runs the tests. The deploy job then sends the build context
 a Docker host. There, the root-owned `agent-deploy` builds the image and replaces the container,
 and rolls back if the new one doesn't stay up. Each build pulls the newest base image and runs
 `apt-get full-upgrade`, so every deployed image is fully patched. State and alert history live in
-the `crowdsec-agent-data` volume.
+the `homenet-dashboard-data` volume.
 
 | Variable | Expected value |
 |---|---|
@@ -108,7 +110,7 @@ the `crowdsec-agent-data` volume.
 To prepare a Docker host, run `deploy/docker-host.sh` from the dockerfile-agent repository. It
 installs `agent-deploy`, creates the `deploy` user, allows only the given runners in, and turns
 on unattended security upgrades. The LXC deployment (`deploy/provision.sh`, systemd unit in
-`deploy/lxc/crowdsec-agent-install`) still works as an alternative and is what dockerfile-agent
+`deploy/lxc/homenet-dashboard-install`) still works as an alternative and is what dockerfile-agent
 generates the Dockerfile from.
 
 ### Self-hosted runners and public repositories
@@ -154,19 +156,19 @@ Changing a variable or secret takes effect on the next deploy: re-run the workfl
 ### Operating
 
 ```bash
-docker logs -f crowdsec-agent                                     # live log, on the Docker host
-docker exec crowdsec-agent cat /opt/crowdsec-agent/app/REVISION   # deployed commit
+docker logs -f homenet-dashboard                                     # live log, on the Docker host
+docker exec homenet-dashboard cat /opt/homenet-dashboard/app/REVISION   # deployed commit
 ```
 
 Uptime Kuma: nothing to set up here. The Proxmox janitor's monitor sync gives every agent container
 a "Docker Container" monitor within one sync of its first deploy, with the same settings as the
 other agents.
 
-The container has a Docker health check (`python -m crowdsec_agent.health`): it turns `unhealthy`
+The container has a Docker health check (`python -m homenet.health`): it turns `unhealthy`
 when a sync is more than 5 minutes overdue, or when the dashboard or the agent bus stops answering
 `/health`. CrowdSec being down doesn't make the container unhealthy, because the dashboard still
 serves the stored history; that's what the notification is for.
-`docker inspect --format '{{json .State.Health}}' crowdsec-agent` shows why.
+`docker inspect --format '{{json .State.Health}}' homenet-dashboard` shows why.
 
 ## Agent bus (MCP for an assistant such as Hermes Agent)
 
@@ -200,5 +202,5 @@ mcp_servers:
 pip install -r requirements.txt pytest
 pytest -q
 # with CROWDSEC_LAPI_URL / CROWDSEC_PASSWORD / STATE_PATH exported (and DASHBOARD_PORT if 8080 is taken):
-python -m crowdsec_agent        # then open http://localhost:8080
+python -m homenet        # then open http://localhost:8080
 ```
