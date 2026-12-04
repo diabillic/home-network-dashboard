@@ -5,6 +5,7 @@
 # Run:   docker run -d --name homenet-dashboard --restart unless-stopped \
 #     --env-file agent.env \
 #     -v homenet-dashboard-data:/var/lib/homenet-dashboard \
+#     -p 5514:5514 \
 #     -p 8080:8080 \
 #     -p 8765:8765 \
 #     homenet-dashboard
@@ -39,7 +40,7 @@ RUN echo "$REVISION" > REVISION
 ENV STATE_PATH=/var/lib/homenet-dashboard/state.json
 USER homenet-dashboard
 VOLUME ["/var/lib/homenet-dashboard"]
-EXPOSE 8080 8765
+EXPOSE 5514 8080 8765
 HEALTHCHECK --interval=60s --timeout=15s --start-period=2m --retries=5 \
   CMD ["python", "-m", "homenet.health"]
 CMD ["python", "-m", "homenet"]
