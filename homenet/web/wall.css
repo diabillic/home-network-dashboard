@@ -1,0 +1,6 @@
+html, body { margin: 0; height: 100%; background: #04060c; overflow: hidden; cursor: none; }
+#wall { display: block; width: 100vw; height: 100vh; }
+.badge { position: fixed; top: 34px; right: 14px; padding: 3px 10px; border-radius: 999px;
+         font: 12px ui-monospace, Consolas, monospace; color: #ffb3c0; background: rgba(90, 16, 32, .85);
+         box-shadow: inset 0 0 0 1px #ff3b5c; }
+.badge[hidden] { display: none; }

@@ -519,3 +519,18 @@ def test_store_page_filters_and_pages_in_sql_without_reading_detail(tmp_path):
     store.page(24, "nl", now=NOW)
     assert seen and not any("SELECT *" in s or "detail" in s.split("FROM")[0] for s in seen if s.startswith("SELECT"))
     assert store.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_deploy_renders_every_setting_it_is_given():
+    """Every variable/secret passed to the 'Render agent.env' step is written to agent.env, in the
+    workflow: a setting added to the env block but not the loop is silently dropped."""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parent.parent
+    for path in (root / ".github/workflows/deploy.yml",):
+        step = path.read_text(encoding="utf-8").split("- name: Render agent.env", 1)[1].split("- name:", 1)[0]
+        env_block, run_block = step.split("run: |", 1)
+        given = set(re.findall(r"^\s+([A-Z_]+): \$\{\{ (?:vars|secrets)\.", env_block, re.M))
+        loop = re.search(r"for v in (.*?); do", run_block, re.S).group(1)
+        written = set(re.findall(r"[A-Z_]+", loop))
+        assert given - written == set(), f"{path.name}: never written to agent.env: {sorted(given - written)}"

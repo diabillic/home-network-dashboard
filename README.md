@@ -55,6 +55,33 @@ A log source that reads lines but parses none means CrowdSec has no parser for t
 acquisition `labels.type` doesn't match the installed collection. Scenarios on that log then never
 fire, and only AppSec protects you. The dashboard shows a banner when that happens.
 
+## Wall map
+
+`/wall` is a full-screen live map for a screen on the wall (a browser in kiosk mode at 1920x1080 is
+the target). It needs no clicks; the dashboard's header links to it. Every connection from the
+internet flies from where it came from to home and bursts on arrival, coloured by what happened:
+
+| Colour | Means | Source |
+|---|---|---|
+| red | banned by CrowdSec | CrowdSec alerts with a decision |
+| orange | blocked by the web firewall | CrowdSec AppSec blocks without a ban |
+| magenta | dropped by the UniFi firewall | the UDM's firewall syslog (`Block All Traffic` drops) |
+| cyan | allowed in | the UDM's firewall syslog (port forwards with logging on) |
+
+A live feed of the latest six sits bottom-left, and the bar along the bottom counts each colour over
+the last 24 hours. One source draws one arc per ten minutes, unless it's caught doing something
+worse (a magenta arc can be followed by a red one once CrowdSec's sync sees the same address). A
+burst is paced: arcs launch at most six a second, the UniFi drops give way first when more than a
+dozen are waiting, and at most 60 fly at once; every hit is still counted. The page shows
+"reconnecting…" while the agent is unreachable, picks up where it left off, and reloads itself at
+04:00 every night.
+
+UniFi sources are placed with a local copy of [DB-IP](https://db-ip.com)'s free "IP to City Lite"
+database (CC BY 4.0; the wall credits it bottom-right). The agent downloads it to the data volume on
+first start and refreshes it every `GEOIP_REFRESH_DAYS` (30); no lookup leaves the agent. An address
+it can't place is counted but not drawn. Home is `HOME_LAT` / `HOME_LON`; town-level precision is
+plenty. Until they're set, home sits centre-right with a note saying so.
+
 ## How it reads CrowdSec
 
 - **Local API** (`CROWDSEC_LAPI_URL`): the agent logs in as a **machine** (watcher), the way
@@ -84,6 +111,23 @@ fire, and only AppSec protects you. The dashboard shows a banner when that happe
 
 The agent never needs `api.server.trusted_ips`: that only matters for deleting alerts.
 
+### UniFi setup (once)
+
+The UniFi side of the wall comes from the UDM's syslog; without `SYSLOG_ALLOW` the listener is off
+and the wall shows CrowdSec only. Checked with UniFi Network 11.1:
+
+1. **Activity-log forwarding to a SIEM server** (UniFi Network settings): forward to the
+   Docker host's address and `SYSLOG_HOST_PORT` (UDP). Under devices, select the **gateway** (APs
+   and switches are harmless: the agent only accepts `SYSLOG_ALLOW`), and make sure **Firewall
+   Default Policy** is in the list of what's sent. Without the gateway selected, that option doesn't
+   appear and no firewall lines arrive.
+2. **Zone-based firewall:** turn on the **Syslog** switch on the
+   predefined `Block All Traffic` policies for External → Gateway and External → Internal. Flow
+   logging alone sends nothing. Then turn on logging on each port forward that should show as
+   "allowed in" (the reverse proxy's, say; torrent or VPN forwards would flood the map).
+
+`SYSLOG_ALLOW` is the address the UDM's syslog arrives from: its address on the Docker host's network.
+
 ## Notifications
 
 When the Local API or the metrics endpoint has failed for `DOWN_MINUTES`, the agent sends one message
@@ -106,6 +150,7 @@ the `homenet-dashboard-data` volume.
 | `PRIORITY` | `high` (default) or `low`. Picks the deploying runner (`[self-hosted, proxmox]` or `[self-hosted, low-priority]`) and sets the container label `homelab.priority`. |
 | `DASHBOARD_HOST_PORT` | Host port for the dashboard, e.g. `8780`. The container listens on `DASHBOARD_PORT` (8080). |
 | `BUS_HOST_PORT` | Optional. Host port for the agent bus when several agents share a host. The container still listens on `AGENT_BUS_PORT`. |
+| `SYSLOG_HOST_PORT` | Optional. Host UDP port for the UDM's syslog, e.g. `5514`, published as `/udp`. The container listens on `SYSLOG_PORT` (5514). |
 
 To prepare a Docker host, run `deploy/docker-host.sh` from the dockerfile-agent repository. It
 installs `agent-deploy`, creates the `deploy` user, allows only the given runners in, and turns
@@ -148,6 +193,10 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `CROWDSEC_METRICS_URL` | recommended | CrowdSec's Prometheus endpoint, e.g. `http://192.168.1.10:6060/metrics`. |
 | `CROWDSEC_MACHINE_ID` | optional | The machine name, default `crowdsec-dashboard`. |
 | `DASHBOARD_HOST_PORT` | recommended | Host port for the dashboard (see Deployment). Without it, the dashboard isn't published. |
+| `SYSLOG_ALLOW` | for the wall | The UDM's address as the agent sees it. Empty: the UniFi listener is off. Comma-separated for more than one. |
+| `SYSLOG_HOST_PORT` | for the wall | Host UDP port the UDM sends to (see Deployment). |
+| `HOME_LAT`, `HOME_LON` | for the wall | Where home is on the wall map, e.g. `40.7` / `-74.0`. Town-level is plenty. |
+| `SYSLOG_PORT`, `GEOIP_REFRESH_DAYS` | optional | The listener's port in the container (5514) and how often the GeoIP database is refreshed (30 days). |
 | `POLL_SECONDS`, `HISTORY_DAYS`, `RETENTION_DAYS`, `DOWN_MINUTES`, `RENOTIFY_HOURS`, `DASHBOARD_PORT` | optional | Overrides; see `.env.example` for defaults (60 s, 30 days, 90 days, 10 min, 12 h, 8080). |
 
 Changing a variable or secret takes effect on the next deploy: re-run the workflow

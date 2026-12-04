@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     lat REAL, lon REAL, seen_at REAL, detail TEXT
 );
 CREATE INDEX IF NOT EXISTS alerts_created ON alerts (created_at);
+CREATE TABLE IF NOT EXISTS wall_counts (
+    minute INTEGER NOT NULL, category TEXT NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY (minute, category)
+);
 """
 # Columns added after the first release; older databases get them on open.
 ADDED = {"lat": "REAL", "lon": "REAL", "seen_at": "REAL", "detail": "TEXT"}
@@ -240,7 +244,29 @@ class Store:
     def prune(self, retention_days: int, now: float | None = None) -> int:
         cutoff = (now or time.time()) - retention_days * 86400
         with self.lock, self.db:
+            self.db.execute("DELETE FROM wall_counts WHERE minute < ?", (cutoff,))
             return self.db.execute("DELETE FROM alerts WHERE created_at < ?", (cutoff,)).rowcount
+
+    def add_wall_counts(self, rows: list[tuple[int, str, int]]) -> None:
+        """Add per-minute UniFi hit counts (minute epoch, category, count)."""
+        if not rows:
+            return
+        with self.lock, self.db:
+            self.db.executemany("INSERT INTO wall_counts (minute, category, count) VALUES (?, ?, ?) "
+                                "ON CONFLICT(minute, category) DO UPDATE SET count = count + excluded.count", rows)
+
+    def wall_totals(self, hours: int = 24, now: float | None = None) -> dict[str, int]:
+        """The wall's four numbers for the last `hours`: CrowdSec bans and AppSec blocks from the alert
+        history, UniFi drops and allowed-in connections from wall_counts."""
+        since = (now or time.time()) - hours * 3600
+        with self.lock:
+            ban, waf = self.db.execute(
+                "SELECT COALESCE(SUM(decision IS NOT NULL AND decision != ''), 0), "
+                "COALESCE(SUM(kind = 'waf' AND (decision IS NULL OR decision = '')), 0) "
+                "FROM alerts WHERE created_at >= ?", (since,)).fetchone()
+            counts = dict(self.db.execute("SELECT category, SUM(count) FROM wall_counts WHERE minute >= ? "
+                                          "GROUP BY category", (int(since // 60) * 60,)).fetchall())
+        return {"ban": ban, "waf": waf, "fw": counts.get("fw", 0), "ok": counts.get("ok", 0)}
 
     def _query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self.lock:

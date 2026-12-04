@@ -6,6 +6,9 @@
   GET /api/alert?uuid=        one alert with its detail: timing, decisions, request context, events
   GET /api/map?hours=24       alert counts per place (banned / blocked / flagged) for the heat map
   GET /api/live?after=<cursor> alerts stored since the cursor, for the map's live pings (no cursor: the latest few)
+  GET /wall                   the wall map: full-screen live arcs (web/wall.*)
+  GET /api/wall/live?after=<n> wall events after the cursor, oldest first (no cursor: the latest few)
+  GET /api/wall/totals        the wall's last-24-hour totals, where home is, and the GeoIP credit
   GET /health                 200 while the server runs (container health; never needs auth)
 
 Basic auth guards everything but /health when DASHBOARD_PASSWORD is set (any user name).
@@ -25,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .collector import Snapshot
 from .store import Store
+from .wall import WallFeed
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +37,11 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
           "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-          "/world.json": ("world.json", "application/json")}
+          "/world.json": ("world.json", "application/json"),
+          "/wall": ("wall.html", "text/html; charset=utf-8"),
+          "/wall.js": ("wall.js", "text/javascript; charset=utf-8"),
+          "/wall.css": ("wall.css", "text/css; charset=utf-8")}
+ATTRIBUTION = "IP geolocation by DB-IP"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -53,11 +61,14 @@ def overview(store: Store, snapshot: Snapshot, hours: int, info: dict) -> dict:
     }
 
 
-def make_handler(store: Store, snapshot: Snapshot, password: str, max_hours: int, info: dict):
+def make_handler(store: Store, snapshot: Snapshot, password: str, max_hours: int, info: dict,
+                 feed: WallFeed | None = None, home: dict | None = None):
+    feed = feed or WallFeed()
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         timeout = 10  # a stalled client mustn't hold a thread forever
-        server_version = "crowdsec-dashboard"
+        server_version = "homenet-dashboard"
         sys_version = ""
 
         def log_message(self, fmt, *args):
@@ -130,6 +141,14 @@ def make_handler(store: Store, snapshot: Snapshot, password: str, max_hours: int
                     return self._json(200, found) if found else self._json(404, {"error": "no such alert"})
                 if url.path == "/api/map":
                     return self._json(200, store.map(self._hours(params)))
+                if url.path == "/api/wall/live":
+                    try:
+                        after = int((params.get("after") or [""])[0])
+                    except ValueError:
+                        after = None
+                    return self._json(200, feed.since(after))
+                if url.path == "/api/wall/totals":
+                    return self._json(200, {"totals": store.wall_totals(), "home": home, "attribution": ATTRIBUTION})
                 if url.path == "/api/live":
                     try:
                         after = float((params.get("after") or [""])[0])
@@ -145,9 +164,9 @@ def make_handler(store: Store, snapshot: Snapshot, password: str, max_hours: int
 
 
 def serve(port: int, store: Store, snapshot: Snapshot, password: str, max_hours: int, info: dict,
-          host: str = "0.0.0.0") -> ThreadingHTTPServer:
+          host: str = "0.0.0.0", feed: WallFeed | None = None, home: dict | None = None) -> ThreadingHTTPServer:
     """Start the dashboard on a daemon thread; returns the server (call .shutdown() to stop)."""
-    server = ThreadingHTTPServer((host, port), make_handler(store, snapshot, password, max_hours, info))
+    server = ThreadingHTTPServer((host, port), make_handler(store, snapshot, password, max_hours, info, feed, home))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="dashboard", daemon=True).start()
     log.info("Dashboard on %s:%s (auth %s)", host, server.server_address[1], "on" if password else "off")

@@ -5,15 +5,19 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import threading
 
 from . import dashboard, health
 from .bus import Approvals, BusTool, Runtime, schema, serve_mcp
 from .collector import Collector, Snapshot
 from .config import Config
+from .geoip import GeoIP
 from .lapi import Lapi
 from .notify import Notifier
 from .state import State
 from .store import Store
+from .syslog import SyslogListener
+from .wall import WallFeed
 
 log = logging.getLogger("homenet")
 
@@ -111,10 +115,14 @@ def main() -> None:
     notifier = Notifier(cfg.notify_urls, cfg.renotify_hours, state, cfg.bot_alert_url, cfg.bus_token)
     runtime = Runtime("crowdsec", revision=_revision())
     health.reset()
+    feed = WallFeed()
     if not args.once:
+        start_wall(cfg, feed)
         info = {"revision": runtime.revision[:12], "pollSeconds": cfg.poll_seconds,
                 "retentionDays": cfg.retention_days, "lapiUrl": cfg.lapi_url}
-        dashboard.serve(cfg.dashboard_port, store, snapshot, cfg.dashboard_password, cfg.retention_days * 24, info)
+        home = {"lat": cfg.home_lat, "lon": cfg.home_lon} if cfg.home_lat is not None and cfg.home_lon is not None else None
+        dashboard.serve(cfg.dashboard_port, store, snapshot, cfg.dashboard_password, cfg.retention_days * 24, info,
+                        feed=feed, home=home)
         health.endpoint("dashboard", f"http://127.0.0.1:{cfg.dashboard_port}/health")
         if cfg.bus_token and cfg.bus_port:
             # No destructive tools, so no approval channel is needed.
@@ -134,11 +142,36 @@ def main() -> None:
             runtime.record(findings, None)
         except Exception:  # keep the daemon alive; next cycle may succeed
             log.exception("Sync crashed")
+        try:  # apart from the sync, so UniFi's counts are kept while CrowdSec is down
+            feed.pull_crowdsec(store)
+            store.add_wall_counts(feed.drain_counts())
+        except Exception:
+            log.exception("Wall update failed")
         if args.once:
             return
         if runtime.wake.wait(cfg.poll_seconds):
             log.info("Sync requested via the agent bus")
         runtime.wake.clear()
+
+
+def start_wall(cfg: Config, feed: WallFeed) -> None:
+    """The UniFi side of the wall: the GeoIP database (checked daily, downloaded when due) and the
+    syslog listener, which places each hit and adds it to the feed. Off without SYSLOG_ALLOW."""
+    geo = GeoIP(cfg.geoip_path, cfg.geoip_refresh_days)
+
+    def refresh() -> None:
+        while True:
+            geo.refresh_if_due()
+            threading.Event().wait(86400)
+    threading.Thread(target=refresh, name="geoip", daemon=True).start()
+    if not cfg.syslog_allow:
+        log.info("Wall: UniFi syslog off (SYSLOG_ALLOW is empty)")
+        return
+
+    def sink(hit, at: float) -> None:
+        feed.add(hit.category, hit.src, hit.label, *geo.locate(hit.src), at=at)
+    SyslogListener(cfg.syslog_port, cfg.syslog_allow, sink).start()
+    log.info("Wall: UniFi syslog on udp/%s from %s", cfg.syslog_port, ", ".join(cfg.syslog_allow))
 
 
 def _revision() -> str:
