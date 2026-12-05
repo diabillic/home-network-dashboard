@@ -5,10 +5,10 @@
 // Polls /api/wall/live every 2 s and /api/wall/totals every minute; paced so a burst stays readable.
 (async () => {
   const CATS = {
-    ban: { label: "banned", decision: "BANNED", color: "#ff3b5c" },
-    waf: { label: "web firewall", decision: "WAF BLOCKED", color: "#ff9f1c" },
-    fw: { label: "UniFi firewall", decision: "FW DROPPED", color: "#d65cff" },
-    ok: { label: "allowed in", decision: "ALLOWED IN", color: "#2de2e6" },
+    ban: { label: "banned", decision: "BANNED", color: "#c46172" },
+    waf: { label: "web firewall", decision: "WAF BLOCKED", color: "#c4904f" },
+    fw: { label: "UniFi firewall", decision: "FW DROPPED", color: "#9d77b8" },
+    ok: { label: "allowed in", decision: "ALLOWED IN", color: "#5ea7ab" },
   };
   const LIVE_MS = 2000, TOTALS_MS = 60000;
   const SPREAD_MS = 2000, PER_SECOND = 6, QUEUE_MAX = 12, ALIVE_MAX = 60, FEED_ROWS = 40;
@@ -144,7 +144,8 @@
   })();
 
   // ---- drawing ----
-  const glowDot = (x, y, r, c, blur = 14) => {
+  const ARC_ALPHA = 0.7; // arcs, rings and bursts: muted, like the panel
+  const glowDot = (x, y, r, c, blur = 5) => {
     ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = blur * u;
     ctx.beginPath(); ctx.arc(x, y, r * u, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
   };
@@ -161,7 +162,6 @@
       ctx.fill(); ctx.stroke();
     }
     const [hx, hy] = P(...(home || NO_HOME));
-    ctx.globalCompositeOperation = "lighter";
     for (let i = arcs.length - 1; i >= 0; i--) {
       const { e, t0 } = arcs[i], t = (now - t0) / FLY_MS, c = CATS[e.category].color;
       if (t > 1 + BURST) { arcs.splice(i, 1); continue; }
@@ -171,21 +171,20 @@
       const B = (v) => [(1 - v) ** 2 * x0 + 2 * (1 - v) * v * cx + v * v * hx,
                         (1 - v) ** 2 * y0 + 2 * (1 - v) * v * cy + v * v * hy];
       const p = Math.min(1, t), fade = t > 1 ? Math.max(0, 1 + BURST - t) / BURST : 1;
-      ctx.strokeStyle = c; ctx.lineWidth = 1.8 * u;
+      ctx.strokeStyle = c; ctx.lineWidth = 1.3 * u;
       for (let k = 0; k < 18; k++) { // the tail: fading segments behind the head
         const u0 = p - 0.35 * (1 - k / 18), u1 = p - 0.35 * (1 - (k + 1) / 18);
         if (u1 <= 0) continue;
         const [a1, b1] = B(Math.max(0, u0)), [a2, b2] = B(u1);
-        ctx.globalAlpha = (k / 18) * fade;
+        ctx.globalAlpha = (k / 18) * fade * ARC_ALPHA;
         ctx.beginPath(); ctx.moveTo(a1, b1); ctx.lineTo(a2, b2); ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      if (t < 0.25) ring(x0, y0, 3 + t * 40, c, 1 - t * 4);
-      if (t < 1) { const [px, py] = B(p); glowDot(px, py, 2.4, c); }
-      else { const q = (t - 1) / BURST; ring(hx, hy, 6 + q * 26, c, 1 - q, 2); }
+      if (t < 0.25) ring(x0, y0, 3 + t * 40, c, (1 - t * 4) * ARC_ALPHA, 1.2);
+      if (t < 1) { const [px, py] = B(p); glowDot(px, py, 2, c); }
+      else { const q = (t - 1) / BURST; ring(hx, hy, 6 + q * 26, c, (1 - q) * ARC_ALPHA, 1.4); }
     }
-    ctx.globalCompositeOperation = "source-over";
-    ring(hx, hy, 9 + Math.sin(now / 300) * 1.5, "#2de2e6", 0.7, 1.5); glowDot(hx, hy, 3.5, "#bff8ff");
+    ring(hx, hy, 9 + Math.sin(now / 300) * 1.5, "#5ea7ab", 0.5, 1.2); glowDot(hx, hy, 3, "#a9cfd1", 4);
     if (!home) {
       ctx.font = font(11); ctx.fillStyle = "#5d7092"; ctx.textAlign = "center"; ctx.textBaseline = "top";
       ctx.fillText("set HOME_LAT / HOME_LON", hx, hy + 16 * u); ctx.textAlign = "left";
