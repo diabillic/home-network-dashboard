@@ -78,7 +78,7 @@ AS24940 Hetzner Online           14× in 24 h · 6 ports tried · first 9:12 AM
 ```
 
 - **Line 1:** the time (12-hour, the screen's own time zone), the source address, how many times it
-  was seen in the last 24 hours, and its city and country.
+  was seen in the last 24 hours, and its city, country code and flag.
 - **Line 2:** the decision (banned, WAF blocked, FW dropped, allowed in), what was hit, the route and why:
   - a UniFi drop: the protocol and port, named when it's a well-known one, the zones
     (`External → Gateway`, or the internal zone and address for a drop to the LAN) and the firewall rule;
@@ -111,6 +111,11 @@ every `GEOIP_REFRESH_DAYS` (30); no lookup leaves the agent. CrowdSec alerts kee
 network and fall back to DB-IP's. An address
 it can't place is counted but not drawn. Home is `HOME_LAT` / `HOME_LON`; town-level precision is
 plenty. Until they're set, home sits centre-right with a note saying so.
+
+The flags are [Twemoji](https://github.com/twitter/twemoji)'s (CC BY 4.0), in the "Twemoji Country
+Flags" font from [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill)
+(MIT; `homenet/web/flags-LICENSE.md`). Windows has no flag emoji, so the dashboard serves the font
+itself (`/flags.woff2`, 78 KB); nothing is fetched from elsewhere.
 
 ## How it reads CrowdSec
 

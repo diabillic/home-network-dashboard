@@ -427,6 +427,10 @@ def test_wall_api(tmp_path):
         status, headers, body = get(base + "/wall")
         assert status == 200 and headers["Content-Type"].startswith("text/html") and b"/wall.js" in body
         assert get(base + "/wall.js")[0] == 200 and get(base + "/wall.css")[0] == 200
+        status, headers, font = get(base + "/flags.woff2")  # flag emoji on Windows, which has none
+        assert status == 200 and headers["Content-Type"] == "font/woff2" and font[:4] == b"wOF2"
+        assert "font-src 'self'" in headers["Content-Security-Policy"]
+        assert b"/flags.woff2" in get(base + "/wall.css")[2]
         assert b'href="/wall"' in get(base + "/")[2]
     finally:
         server.shutdown()

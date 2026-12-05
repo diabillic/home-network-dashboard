@@ -40,10 +40,11 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/world.json": ("world.json", "application/json"),
           "/wall": ("wall.html", "text/html; charset=utf-8"),
           "/wall.js": ("wall.js", "text/javascript; charset=utf-8"),
-          "/wall.css": ("wall.css", "text/css; charset=utf-8")}
+          "/wall.css": ("wall.css", "text/css; charset=utf-8"),
+          "/flags.woff2": ("flags.woff2", "font/woff2")}  # Twemoji's flags (CC-BY 4.0): Windows draws none
 ATTRIBUTION = "IP geolocation by DB-IP"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
-       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def overview(store: Store, snapshot: Snapshot, hours: int, info: dict) -> dict:

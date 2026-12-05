@@ -57,6 +57,9 @@
 
   const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
   const hm = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+  // "PL" -> the Polish flag: two regional indicator letters. Anything but a two-letter code gets none.
+  const flag = (cc) => /^[A-Za-z]{2}$/.test(cc || "")
+    ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : "";
   const history = (e) => !(e.seen > 1) ? "first visit"
     : `${e.seen}× in 24 h` + (e.ports > 1 ? ` · ${e.ports} ports tried` : "") + ` · first ${hm(e.first)}`;
   const bySrc = new Map(); // source -> its row
@@ -70,7 +73,7 @@
     const cat = CATS[e.category] ? e.category : "fw";
     let li = bySrc.get(e.src);
     if (li && li.seq > e.seq) return; // a newer event already updated it
-    const where = [e.city, e.cn].filter(Boolean).join(", ") || "unknown";
+    const where = [e.city, e.cn && `${e.cn} ${flag(e.cn)}`.trim()].filter(Boolean).join(", ") || "unknown";
     const top = line(span("time", clock(e.at)), span("ip", e.src, e.src),
                      e.seen > 1 ? span("times", `×${e.seen}`) : span("times none", ""), span("where", where, where));
     const bottom = line(span("asn", e.asn || "network unknown", e.asn), span("hist", history(e)));
