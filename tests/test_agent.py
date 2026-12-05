@@ -522,12 +522,13 @@ def test_store_page_filters_and_pages_in_sql_without_reading_detail(tmp_path):
 
 
 def test_deploy_renders_every_setting_it_is_given():
-    """Every variable/secret passed to the 'Render agent.env' step is written to agent.env, in the
-    workflow: a setting added to the env block but not the loop is silently dropped."""
+    """Every variable/secret passed to the 'Render agent.env' step is written to agent.env, in every
+    deploy workflow here: a setting added to the env block but not the loop is silently dropped."""
     import pathlib
     import re
     root = pathlib.Path(__file__).resolve().parent.parent
-    for path in (root / ".github/workflows/deploy.yml",):
+    for path in sorted(p for p in root.rglob("deploy.yml")
+                       if p.parent.name == "workflows" and not {".venv", ".git"} & set(p.parts)):
         step = path.read_text(encoding="utf-8").split("- name: Render agent.env", 1)[1].split("- name:", 1)[0]
         env_block, run_block = step.split("run: |", 1)
         given = set(re.findall(r"^\s+([A-Z_]+): \$\{\{ (?:vars|secrets)\.", env_block, re.M))
