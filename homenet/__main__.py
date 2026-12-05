@@ -143,7 +143,7 @@ def main() -> None:
         except Exception:  # keep the daemon alive; next cycle may succeed
             log.exception("Sync crashed")
         try:  # apart from the sync, so UniFi's counts are kept while CrowdSec is down
-            feed.pull_crowdsec(store, city=geo.city if geo else None)
+            feed.pull_crowdsec(store, geo=geo)
             store.add_wall_counts(feed.drain_counts())
         except Exception:
             log.exception("Wall update failed")

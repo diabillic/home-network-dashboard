@@ -221,10 +221,33 @@ def test_pull_crowdsec_maps_categories_and_never_replays(tmp_path):
     f = WallFeed()
     assert f.pull_crowdsec(store) == 0  # first call only takes the cursor
     store.upsert(crowdsec_alerts()[1:], now=time.time() + 1)
-    assert f.pull_crowdsec(store, city={"203.0.113.22": "Paris"}.get) == 1  # the flagged one isn't for the wall
+    assert f.pull_crowdsec(store) == 1  # the flagged one isn't for the wall
     (event,) = f.since(0)["events"]
     assert (event["category"], event["src"], event["label"]) == ("waf", "203.0.113.22", "vpatch-env-access")
-    assert (event["city"], event["asn"]) == ("Paris", "EXAMPLE-NET")
+    assert (event["cn"], event["asn"]) == ("NL", "EXAMPLE-NET")
+
+
+class FakeGeo:
+    def __init__(self, places):
+        self.places = places
+
+    def locate(self, ip):
+        return self.places.get(ip, (None, None, None, None))[:3]
+
+    def city(self, ip):
+        return self.places.get(ip, (None, None, None, None))[3]
+
+
+def test_pull_crowdsec_places_sources_with_the_same_database_as_unifi(tmp_path):
+    store = Store(str(tmp_path / "a.db"))
+    f = WallFeed()
+    f.pull_crowdsec(store)
+    store.upsert([alert(1, decision=BAN, ip="203.0.113.21"), alert(2, ip="203.0.113.22", cn="FI")], now=time.time() + 1)
+    geo = FakeGeo({"203.0.113.22": (40.7, -74.2, "US", "Newark")})  # DB-IP knows .22 only
+    assert f.pull_crowdsec(store, geo=geo) == 2
+    known, unknown = sorted(f.since(0)["events"], key=lambda e: e["src"], reverse=True)
+    assert (known["lat"], known["lon"], known["cn"], known["city"]) == (40.7, -74.2, "US", "Newark")
+    assert unknown["src"] == "203.0.113.21" and unknown["cn"] == "NL" and unknown["city"] is None  # CrowdSec's place
 
 
 def test_wall_totals(tmp_path):

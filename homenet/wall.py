@@ -69,9 +69,10 @@ class WallFeed:
             self.pending.clear()
         return rows
 
-    def pull_crowdsec(self, store, city=None) -> int:
+    def pull_crowdsec(self, store, geo=None) -> int:
         """Add the alerts CrowdSec's sync stored since the last call. The first call only takes the cursor.
-        `city(ip)` names the source's city, when there's a GeoIP database to ask."""
+        With a GeoIP database (`geo`), sources are placed by it, as UniFi's are, so the arc, the city and
+        the country agree; CrowdSec's own place is the fallback."""
         live = store.live(self.cs_cursor)
         first, self.cs_cursor = self.cs_cursor is None, live["cursor"]
         if first:
@@ -83,7 +84,11 @@ class WallFeed:
                 continue
             label = (e.get("scenario") or "").rsplit("/", 1)[-1]
             src = e.get("source") or ""
-            if self.add(category, src, label, e.get("lat"), e.get("lon"), e.get("cn"), at=e.get("at"),
-                        city=city(src) if city and src else None, asn=e.get("asName")):
+            lat, lon, cn, city = e.get("lat"), e.get("lon"), e.get("cn"), None
+            if geo is not None and src:
+                g_lat, g_lon, g_cn = geo.locate(src)
+                if g_lat is not None and g_lon is not None:
+                    lat, lon, cn, city = g_lat, g_lon, g_cn, geo.city(src)
+            if self.add(category, src, label, lat, lon, cn, at=e.get("at"), city=city, asn=e.get("asName")):
                 added += 1
         return added
