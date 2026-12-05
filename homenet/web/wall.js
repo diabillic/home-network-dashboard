@@ -39,7 +39,7 @@
     W = canvas.clientWidth; H = canvas.clientHeight; // the map's side; the panel has the rest
     canvas.width = W * DPR; canvas.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     u = Math.max(1, Math.min(W / 960, H / 720)); // text and boxes grow with the screen
-    barH = 44 * u;
+    barH = 36 * u;
     const top = 30 * u, mh = H - barH - top;
     s = Math.min(W / 360, mh / 138); ox = (W - 360 * s) / 2; oy = top + (mh - 138 * s) / 2;
   }
@@ -194,27 +194,27 @@
 
   function header(now) {
     const y = 10 * u;
-    ctx.font = font(13, "600"); ctx.textBaseline = "top"; ctx.textAlign = "left";
-    ctx.fillStyle = "#9fb4d8"; ctx.fillText("HOME NETWORK", 14 * u, y);
+    ctx.font = font(11, "600"); ctx.textBaseline = "top"; ctx.textAlign = "left";
+    ctx.fillStyle = "#8496b5"; ctx.fillText("HOME NETWORK", 14 * u, y);
     const x = 14 * u + ctx.measureText("HOME NETWORK ").width;
-    ctx.fillStyle = now % 1200 < 700 ? "#ff3b5c" : "#5a1020";
-    ctx.beginPath(); ctx.arc(x + 4 * u, y + 7 * u, 4 * u, 0, 7); ctx.fill();
-    ctx.fillStyle = "#ff6b84"; ctx.fillText("LIVE", x + 14 * u, y);
-    ctx.fillStyle = "#5d7092"; ctx.textAlign = "right";
+    ctx.fillStyle = now % 1200 < 700 ? "#c46172" : "#3a1820";
+    ctx.beginPath(); ctx.arc(x + 3 * u, y + 6 * u, 3 * u, 0, 7); ctx.fill();
+    ctx.fillStyle = "#b87582"; ctx.fillText("LIVE", x + 12 * u, y);
+    ctx.fillStyle = "#53637f"; ctx.textAlign = "right";
     ctx.fillText(new Date().toLocaleTimeString(), W - 14 * u, y); ctx.textAlign = "left";
   }
 
   function totals() {
     const y = H - barH;
     ctx.fillStyle = "rgba(8,14,28,.85)"; ctx.fillRect(0, y, W, barH);
-    ctx.font = font(13, "600"); ctx.textBaseline = "middle";
+    ctx.font = font(11, "600"); ctx.textBaseline = "middle";
     const keys = Object.keys(CATS), cw = W / keys.length, my = y + barH / 2;
     keys.forEach((k, i) => {
       const x = i * cw + 16 * u, c = CATS[k].color, n = (counts[k] || 0).toLocaleString();
-      ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = 8 * u;
-      ctx.beginPath(); ctx.arc(x, my, 5 * u, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
-      ctx.fillStyle = "#e8f0ff"; ctx.fillText(n, x + 12 * u, my);
-      ctx.fillStyle = "#6f84a8"; ctx.fillText(CATS[k].label, x + 12 * u + ctx.measureText(n + " ").width, my);
+      ctx.globalAlpha = 0.7; ctx.fillStyle = c; // a quiet key dot, no glow
+      ctx.beginPath(); ctx.arc(x, my, 4 * u, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.fillStyle = "#b9c6dc"; ctx.fillText(n, x + 11 * u, my);
+      ctx.fillStyle = "#5f7193"; ctx.fillText(CATS[k].label, x + 11 * u + ctx.measureText(n + " ").width, my);
     });
     ctx.font = font(11); ctx.textAlign = "right"; ctx.textBaseline = "bottom";
     ctx.fillStyle = "#3d4d6a"; ctx.fillText("last 24 h", W - 10 * u, y - 4 * u);
