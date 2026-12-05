@@ -73,16 +73,24 @@ its arc launches. Each row has three lines:
 
 ```
 10:18:04 PM  203.0.113.76  ×14                                  Berngau, DE
-[FW DROPPED]  tcp/23 telnet                       rule: Block All Traffic
+[FW DROPPED]  tcp/23 telnet  External → Gateway    rule: Block All Traffic
 AS24940 Hetzner Online           14× in 24 h · 6 ports tried · first 9:12 AM
 ```
 
 - **Line 1:** the time (12-hour, the screen's own time zone), the source address, how many times it
   was seen in the last 24 hours, and its city and country.
-- **Line 2:** the decision (banned, WAF blocked, FW dropped, allowed in), what was hit and why:
-  - a UniFi drop: the protocol and port, named when it's a well-known one, and the firewall rule;
-  - a port forward: the port and the forward's name;
-  - CrowdSec: the scenario in words, with the ban's length and event count, or the blocked path.
+- **Line 2:** the decision (banned, WAF blocked, FW dropped, allowed in), what was hit, the route and why:
+  - a UniFi drop: the protocol and port, named when it's a well-known one, the zones
+    (`External → Gateway`, or the internal zone and address for a drop to the LAN) and the firewall rule;
+  - a port forward: the port, the zones and the internal address it was sent to
+    (`External → Internal 10.20.0.5:443`) and the forward's name;
+  - CrowdSec: the scenario in words, with the ban's length and event count, or the blocked path. No
+    route: CrowdSec doesn't say which internal host it protected.
+
+The UDM's log line doesn't carry a port forward's internal address, so the agent reads the port
+forwards, networks and firewall zones from a UniFi MCP server (one offering `list_port_forwards`, `list_vlans`, `list_integration_networks` and `list_firewall_zones`)
+every 10 minutes (`UNIFI_MCP_URL`; read-only tools only) and keeps the last good copy. Without it, drops
+still show `External → Gateway` and forwards `External → port forward`.
 - **Line 3:** the network (AS number and owner), and the source's last 24 hours: times seen, distinct
   ports tried and when it was first seen, or "first visit".
 
@@ -218,6 +226,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `SYSLOG_ALLOW` | for the wall | The UDM's address as the agent sees it. Empty: the UniFi listener is off. Comma-separated for more than one. |
 | `SYSLOG_HOST_PORT` | for the wall | Host UDP port the UDM sends to (see Deployment). |
 | `HOME_LAT`, `HOME_LON` | for the wall | Where home is on the wall map, e.g. `40.7` / `-74.0`. Town-level is plenty. |
+| `UNIFI_MCP_URL`, `UNIFI_MCP_TOKEN` (secret), `UNIFI_SITE` | optional | A UniFi MCP server for the wall's zones and port-forward targets, its bearer token, and the site (`default`). Empty URL: routes come from the log line alone. |
 | `SYSLOG_PORT`, `GEOIP_REFRESH_DAYS` | optional | The listener's port in the container (5514) and how often the GeoIP database is refreshed (30 days). |
 | `POLL_SECONDS`, `HISTORY_DAYS`, `RETENTION_DAYS`, `DOWN_MINUTES`, `RENOTIFY_HOURS`, `DASHBOARD_PORT` | optional | Overrides; see `.env.example` for defaults (60 s, 30 days, 90 days, 10 min, 12 h, 8080). |
 

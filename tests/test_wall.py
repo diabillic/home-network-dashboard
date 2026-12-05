@@ -35,9 +35,9 @@ FORWARD = ('<13>Dec  4 17:01:16 udm udm [PREROUTING-DNAT-3] DESCR="PortForward D
 # --- syslog ---
 
 def test_parse_line_reads_drops_and_port_forwards():
-    assert parse_line(DROP) == Hit("fw", "203.0.113.7", "tcp", 8080, "Block All Traffic")
-    assert parse_line(DROP.replace("-D-", "-R-")) == Hit("fw", "203.0.113.7", "tcp", 8080, "Block All Traffic")
-    assert parse_line(FORWARD) == Hit("ok", "203.0.113.9", "tcp", 443, "NPM 443 NAT")
+    assert parse_line(DROP) == Hit("fw", "203.0.113.7", "tcp", 8080, "Block All Traffic", "WAN_LOCAL", "198.51.100.1")
+    assert parse_line(DROP.replace("-D-", "-R-")).rule == "Block All Traffic"
+    assert parse_line(FORWARD) == Hit("ok", "203.0.113.9", "tcp", 443, "NPM 443 NAT", "PREROUTING", "198.51.100.1")
     assert parse_line(DROP.replace("SRC=203.0.113.7", "SRC=2001:db8::1")).src == "2001:db8::1"
 
 
@@ -280,6 +280,26 @@ def test_events_carry_what_why_city_and_network():
     (e,) = f.since(0)["events"]
     assert (e["what"], e["why"], e["city"], e["asn"]) == ("tcp/23 telnet", "rule: Block All Traffic", "Amsterdam",
                                                            "AS64500 EXAMPLE-NET")
+
+
+def test_events_carry_the_route():
+    f = WallFeed()
+    f.add("ok", "203.0.113.9", "tcp/443 https", "forward: NPM 443 NAT", 1, 2, "US", port=443,
+          zones="External → Internal", dest="10.20.0.5:443")
+    hit(f, src="203.0.113.10")
+    forward, drop = f.since(0)["events"]
+    assert (forward["zones"], forward["dest"]) == ("External → Internal", "10.20.0.5:443")
+    assert (drop["zones"], drop["dest"]) == (None, None)
+
+
+def test_config_reads_the_unifi_mcp_settings(monkeypatch):
+    for k, v in {"CROWDSEC_LAPI_URL": "http://lapi:8080", "CROWDSEC_PASSWORD": "pw",
+                 "UNIFI_MCP_URL": "http://mcp:8772/mcp", "UNIFI_MCP_TOKEN": "tok"}.items():
+        monkeypatch.setenv(k, v)
+    cfg = Config.from_env()
+    assert (cfg.unifi_mcp_url, cfg.unifi_mcp_token, cfg.unifi_site) == ("http://mcp:8772/mcp", "tok", "default")
+    monkeypatch.setenv("UNIFI_SITE", "lab")
+    assert Config.from_env().unifi_site == "lab"
 
 
 def test_buffer_and_responses_are_capped():

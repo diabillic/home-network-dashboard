@@ -31,6 +31,8 @@ html, body { margin: 0; height: 100%; background: #04060c; overflow: hidden; }
         color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent);
         box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent); }
 .detail { color: color-mix(in srgb, var(--c) 85%, #8a96aa); flex: 0 1 auto; }
+.route { color: #a3b1c8; flex: 0 1 auto; }
+.route.none { display: none; }
 .why { color: #7d8ea9; flex: 1 1 0; text-align: right; }
 .line:last-child { font-size: .92em; }
 .asn { color: #7d8ea9; flex: 0 1 auto; }

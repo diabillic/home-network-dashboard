@@ -64,6 +64,10 @@ class Config:
     home_lon: float | None = None
     geoip_refresh_days: int = 30
     geoip_path: str = ""
+    # Zones and port-forward targets for the wall, from the UniFi MCP server (off without a URL)
+    unifi_mcp_url: str = ""
+    unifi_mcp_token: str = ""
+    unifi_site: str = "default"
 
     def __post_init__(self) -> None:
         data = os.path.dirname(self.state_path) or "."
@@ -102,4 +106,7 @@ class Config:
             home_lon=_coord("HOME_LON", 180),
             geoip_refresh_days=max(1, _int("GEOIP_REFRESH_DAYS", 30)),
             geoip_path=os.environ.get("GEOIP_PATH", "").strip(),
+            unifi_mcp_url=os.environ.get("UNIFI_MCP_URL", "").strip(),
+            unifi_mcp_token=os.environ.get("UNIFI_MCP_TOKEN", "").strip(),
+            unifi_site=os.environ.get("UNIFI_SITE", "").strip() or "default",
         )

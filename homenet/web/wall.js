@@ -77,7 +77,9 @@
     if (!li) { li = document.createElement("li"); li.src = e.src; bySrc.set(e.src, li); }
     if (!li.cat || STRENGTH[cat] <= STRENGTH[li.cat]) { // a weaker repeat keeps the stronger decision shown
       li.cat = cat; li.className = `cat-${cat}`;
-      li.decision = line(span("pill", CATS[cat].decision), span("detail", e.what, e.what), span("why", e.why, e.why));
+      const path = e.zones ? e.zones + (e.dest ? ` ${e.dest}` : "") : ""; // External → Internal 10.20.0.5:443
+      li.decision = line(span("pill", CATS[cat].decision), span("detail", e.what, e.what),
+                         span(path ? "route" : "route none", path, path), span("why", e.why, e.why));
     }
     li.seq = e.seq;
     li.replaceChildren(top, li.decision, bottom);

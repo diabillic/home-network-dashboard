@@ -17,6 +17,7 @@ from .notify import Notifier
 from .state import State
 from .store import Store
 from .syslog import SyslogListener
+from .unifi import McpClient, UnifiDirectory, route
 from .services import what
 from .wall import WallFeed
 
@@ -171,10 +172,15 @@ def start_wall(cfg: Config, feed: WallFeed) -> tuple[GeoIP, GeoIP]:
     if not cfg.syslog_allow:
         log.info("Wall: UniFi syslog off (SYSLOG_ALLOW is empty)")
         return geo, asn_db
+    directory = None
+    if cfg.unifi_mcp_url:
+        directory = UnifiDirectory(McpClient(cfg.unifi_mcp_url, cfg.unifi_mcp_token), cfg.unifi_site)
+        directory.start()
 
     def sink(hit, at: float) -> None:
+        zones, dest = route(hit, directory.current if directory else None)
         feed.add(hit.category, hit.src, what(hit.proto, hit.port), hit.why, *geo.locate(hit.src), at=at,
-                 city=geo.city(hit.src), asn=asn_db.asn(hit.src), port=hit.port)
+                 city=geo.city(hit.src), asn=asn_db.asn(hit.src), port=hit.port, zones=zones, dest=dest)
     SyslogListener(cfg.syslog_port, cfg.syslog_allow, sink).start()
     log.info("Wall: UniFi syslog on udp/%s from %s", cfg.syslog_port, ", ".join(cfg.syslog_allow))
     return geo, asn_db

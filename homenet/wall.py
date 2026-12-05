@@ -78,7 +78,7 @@ class WallFeed:
 
     def add(self, category: str, src: str, what: str, why: str, lat: float | None, lon: float | None,
             cn: str | None, at: float | None = None, city: str | None = None, asn: str | None = None,
-            port: int | None = None) -> bool:
+            port: int | None = None, zones: str | None = None, dest: str | None = None) -> bool:
         """Count the hit, note it in the source's history and, if it has a place on the map, buffer it.
         True if it flies an arc: not drawn recently as strong or stronger."""
         at = self.clock() if at is None else at
@@ -98,7 +98,8 @@ class WallFeed:
             self.seq += 1
             self.events.append({"seq": self.seq, "at": at, "category": category, "src": src, "what": what,
                                 "why": why, "lat": lat, "lon": lon, "cn": cn, "city": city, "asn": asn,
-                                "seen": seen, "ports": ports, "first": first, "fly": fly})
+                                "seen": seen, "ports": ports, "first": first, "fly": fly,
+                                "zones": zones, "dest": dest})
             return fly
 
     def since(self, after: int | None, limit: int = 200) -> dict:
