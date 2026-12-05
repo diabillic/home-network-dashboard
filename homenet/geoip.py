@@ -1,5 +1,5 @@
-"""Where an IP is, from a local copy of DB-IP's free "IP to City Lite" database (CC BY 4.0,
-https://db-ip.com): no lookup leaves the agent. The file lives next to the state file and is
+"""Where an IP is, from a local copy of DB-IP's free "IP to City Lite" database, and whose network it
+is, from its "IP to ASN Lite" one (both CC BY 4.0, https://db-ip.com): no lookup leaves the agent. The file lives next to the state file and is
 refreshed every `refresh_days`. DB-IP publishes one file a month; early in a month the new one may
 not be out yet, so last month's is the fallback.
 """
@@ -18,6 +18,7 @@ from typing import Any, Callable
 log = logging.getLogger(__name__)
 
 DBIP_URL = "https://download.db-ip.com/free/dbip-city-lite-{month}.mmdb.gz"
+ASN_URL = "https://download.db-ip.com/free/dbip-asn-lite-{month}.mmdb.gz"
 WORLD = os.path.join(os.path.dirname(__file__), "web", "world.json")
 
 
@@ -47,10 +48,10 @@ def _months(now: float) -> list[str]:
 
 
 class GeoIP:
-    def __init__(self, path: str, refresh_days: int = 30, fetch: Callable[[str], bytes] | None = None,
+    def __init__(self, path: str, refresh_days: int = 30, url: str = DBIP_URL, fetch: Callable[[str], bytes] | None = None,
                  open_reader: Callable[[str], Any] | None = None, centroids: dict[str, list[float]] | None = None,
                  clock: Callable[[], float] = time.time):
-        self.path, self.refresh_days, self.clock = path, refresh_days, clock
+        self.path, self.refresh_days, self.url, self.clock = path, refresh_days, url, clock
         self.fetch, self.open_reader = fetch or _fetch, open_reader or _open_reader
         self._centroids = centroids
         self.lock = threading.Lock()
@@ -87,7 +88,7 @@ class GeoIP:
         except OSError:
             pass
         for month in _months(self.clock()):
-            url = DBIP_URL.format(month=month)
+            url = self.url.format(month=month)
             try:
                 data = gzip.decompress(self.fetch(url))
                 tmp = self.path + ".tmp"
@@ -116,6 +117,14 @@ class GeoIP:
         """The city's English name, if the database has one."""
         rec = self._record(ip) or {}
         return ((rec.get("city") or {}).get("names") or {}).get("en") or None
+
+    def asn(self, ip: str) -> str | None:
+        """`AS24940 Hetzner Online GmbH`, from the ASN database, if it knows the address."""
+        rec = self._record(ip) or {}
+        number, org = rec.get("autonomous_system_number"), rec.get("autonomous_system_organization")
+        if not number:
+            return None
+        return f"AS{number} {org}" if org else f"AS{number}"
 
     def locate(self, ip: str) -> tuple[float | None, float | None, str | None]:
         """(lat, lon, country code): the city's coordinates, else the country's centroid, else nothing."""

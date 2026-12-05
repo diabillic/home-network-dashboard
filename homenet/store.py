@@ -349,7 +349,8 @@ class Store:
         """Alerts the agent stored after the cursor `after`, newest first, and the next cursor. Without a
         cursor: the cursor and the latest few alerts, so a page that just opened has a feed but no replay."""
         now = now or time.time()
-        cols = "created_at, value, ip, cn, as_name, scenario, kind, decision, target, lat, lon"
+        cols = ("created_at, value, ip, cn, as_name, as_number, scenario, kind, decision, decision_until, "
+                "target, uri, events, lat, lon")
         with self.lock:
             cursor = self.db.execute("SELECT MAX(seen_at) FROM alerts").fetchone()[0] or 0
             if after is None:
@@ -358,7 +359,8 @@ class Store:
                 rows = self.db.execute(f"SELECT {cols} FROM alerts WHERE seen_at > ? AND created_at >= ? "
                                        "ORDER BY created_at DESC LIMIT ?", (after, now - LIVE_WINDOW, limit)).fetchall()
         events = [{"at": r["created_at"], "source": r["value"] or r["ip"], "cn": r["cn"], "asName": r["as_name"],
-                   "scenario": r["scenario"], "target": r["target"], "lat": r["lat"], "lon": r["lon"],
+                   "asNumber": r["as_number"], "scenario": r["scenario"], "target": r["target"], "uri": r["uri"],
+                   "events": r["events"], "until": r["decision_until"], "lat": r["lat"], "lon": r["lon"],
                    "category": category(r["kind"], r["decision"])} for r in rows]
         return {"cursor": cursor, "events": events}
 

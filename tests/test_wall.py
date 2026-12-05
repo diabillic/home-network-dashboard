@@ -11,11 +11,12 @@ import pytest
 from homenet.collector import Snapshot
 from homenet.config import Config
 from homenet.dashboard import serve
-from homenet.geoip import GeoIP
+from homenet.geoip import ASN_URL, GeoIP
 from homenet.store import Store
-from homenet.wall import WallFeed
+from homenet.wall import WallFeed, crowdsec_why, scenario_words
+from homenet.services import what
 from homenet.syslog import Hit, SyslogListener, is_internet, parse_line
-from test_agent import BAN, alert, get
+from test_agent import BAN, NOW, alert, get
 
 def wait_until(pred, timeout=2.0):
     end = time.time() + timeout
@@ -34,10 +35,29 @@ FORWARD = ('<13>Dec  4 17:01:16 udm udm [PREROUTING-DNAT-3] DESCR="PortForward D
 # --- syslog ---
 
 def test_parse_line_reads_drops_and_port_forwards():
-    assert parse_line(DROP) == Hit("fw", "203.0.113.7", "tcp/8080")
-    assert parse_line(DROP.replace("-D-", "-R-")) == Hit("fw", "203.0.113.7", "tcp/8080")
-    assert parse_line(FORWARD) == Hit("ok", "203.0.113.9", "NPM 443 NAT")
+    assert parse_line(DROP) == Hit("fw", "203.0.113.7", "tcp", 8080, "Block All Traffic")
+    assert parse_line(DROP.replace("-D-", "-R-")) == Hit("fw", "203.0.113.7", "tcp", 8080, "Block All Traffic")
+    assert parse_line(FORWARD) == Hit("ok", "203.0.113.9", "tcp", 443, "NPM 443 NAT")
     assert parse_line(DROP.replace("SRC=203.0.113.7", "SRC=2001:db8::1")).src == "2001:db8::1"
+
+
+def test_a_drop_without_a_rule_name_still_counts():
+    assert parse_line(DROP.replace('DESCR="[WAN_LOCAL]Block All Traffic" ', "")).rule == ""
+    assert parse_line(DROP.replace("[WAN_LOCAL]Block All Traffic", "Drop scanners")).rule == "Drop scanners"
+    assert parse_line(DROP.replace("PROTO=TCP", "PROTO=UDP")).proto == "udp"
+
+
+def test_a_hit_says_why_in_words():
+    assert parse_line(DROP).why == "rule: Block All Traffic"
+    assert parse_line(FORWARD).why == "forward: NPM 443 NAT"
+    assert Hit("fw", "203.0.113.7", "tcp", 22, "").why == ""
+
+
+def test_ports_are_named():
+    assert what("tcp", 23) == "tcp/23 telnet" and what("udp", 5060) == "udp/5060 sip"
+    assert what("tcp", 3389) == "tcp/3389 rdp" and what("tcp", 443) == "tcp/443 https"
+    assert what("tcp", 49152) == "tcp/49152"  # not a well-known one
+    assert what("icmp", None) == "icmp"
 
 
 def test_parse_line_skips_everything_else():
@@ -141,6 +161,24 @@ def test_city_names_the_place_when_the_database_knows_it(tmp_path):
     assert GeoIP(str(tmp_path / "none.mmdb")).city("203.0.113.7") is None  # no database yet
 
 
+def test_the_asn_database_names_the_network(tmp_path):
+    reader = FakeReader({"203.0.113.7": {"autonomous_system_number": 24940,
+                                         "autonomous_system_organization": "Hetzner Online GmbH"},
+                         "203.0.113.8": {"autonomous_system_number": 64500}})
+    (tmp_path / "a.mmdb").write_bytes(b"x")
+    g = GeoIP(str(tmp_path / "a.mmdb"), url=ASN_URL, open_reader=lambda p: reader)
+    assert g.asn("203.0.113.7") == "AS24940 Hetzner Online GmbH"
+    assert g.asn("203.0.113.8") == "AS64500" and g.asn("203.0.113.9") is None
+
+
+def test_the_asn_database_downloads_from_its_own_url(tmp_path):
+    asked = []
+    clock = lambda: datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp()  # noqa: E731
+    g = GeoIP(str(tmp_path / "a.mmdb"), url=ASN_URL, fetch=lambda u: asked.append(u) or gzip.compress(b"MMDB"),
+              open_reader=lambda p: FakeReader({}), clock=clock)
+    assert g.refresh_if_due() and asked == ["https://download.db-ip.com/free/dbip-asn-lite-2026-12.mmdb.gz"]
+
+
 def test_a_broken_database_file_is_survived(tmp_path):
     (tmp_path / "c.mmdb").write_bytes(b"not a database")
 
@@ -166,53 +204,105 @@ def crowdsec_alerts():
             alert(3, kind="crowdsec", ip="203.0.113.23", scenario="crowdsecurity/http-probing")]
 
 
-def test_strongest_category_per_source_wins_within_ten_minutes():
+def hit(f, category="fw", src="203.0.113.7", port=22, lat=1, lon=2, **kw):
+    return f.add(category, src, f"tcp/{port}", "rule: Block All Traffic", lat, lon, "NL", port=port, **kw)
+
+
+def test_strongest_category_per_source_flies_within_ten_minutes():
     clock = Clock(1000.0)
     f = WallFeed(clock=clock)
-    assert f.add("fw", "203.0.113.7", "tcp/22", 1, 2, "NL")
-    assert not f.add("fw", "203.0.113.7", "tcp/23", 1, 2, "NL")   # same strength: counted, not drawn
-    assert f.add("ban", "203.0.113.7", "ssh-bf", 1, 2, "NL")      # upgrade
-    assert not f.add("waf", "203.0.113.7", "vpatch", 1, 2, "NL")  # weaker than ban
+    assert hit(f)
+    assert not hit(f, port=23)                  # same strength: an event, no arc
+    assert hit(f, "ban")                        # upgrade
+    assert not hit(f, "waf")                    # weaker than ban
     clock.now += 601
-    assert f.add("fw", "203.0.113.7", "tcp/22", 1, 2, "NL")       # window over
+    assert hit(f)                               # window over
+    assert [e["fly"] for e in f.since(0)["events"]] == [True, False, True, False, True]
     assert sum(n for _, c, n in f.drain_counts() if c == "fw") == 3 and f.drain_counts() == []
 
 
-def test_events_without_coordinates_are_counted_not_drawn():
+def test_history_counts_hits_ports_and_first_seen_over_a_day():
+    clock = Clock(100_000.0)
+    f = WallFeed(clock=clock)
+    hit(f, port=22)
+    clock.now += 60
+    hit(f, port=23)
+    hit(f, port=23)
+    last = f.since(0)["events"][-1]
+    assert (last["seen"], last["ports"], last["first"]) == (3, 2, 100_000.0)
+    clock.now += 86_400 - 30                    # the first hit is now more than a day old
+    hit(f, port=80)
+    last = f.since(0)["events"][-1]
+    assert (last["seen"], last["ports"], last["first"]) == (3, 2, 100_060.0)
+    other = f.since(0)["events"][0]
+    assert (other["seen"], other["ports"]) == (1, 1)  # each event keeps the history as it was then
+
+
+def test_hits_without_a_place_count_in_the_history():
     f = WallFeed()
-    assert not f.add("fw", "203.0.113.7", "tcp/22", None, None, None)
+    assert not hit(f, lat=None, lon=None)
     assert f.since(0)["events"] == [] and f.drain_counts()[0][1:] == ("fw", 1)
+    hit(f, port=23)
+    (e,) = f.since(0)["events"]
+    assert (e["seen"], e["ports"]) == (2, 2)
 
 
-def test_since_resets_a_cursor_from_the_future():
+def test_old_sources_are_forgotten():
+    clock = Clock(100_000.0)
+    f = WallFeed(clock=clock)
+    for i in range(10):
+        hit(f, src=f"203.0.113.{i}")
+    clock.now += 86_401
+    for i in range(600):                        # enough calls for a sweep
+        hit(f, src="198.51.100.1")
+    assert set(f.history) == {"198.51.100.1"}
+
+
+def test_first_look_is_the_latest_event_of_each_source():
     f = WallFeed()
     for i in range(40):
-        f.add("fw", f"203.0.113.{i}", "tcp/22", 1, 2, "NL")
+        hit(f, src=f"203.0.113.{i}")
+    for _ in range(50):
+        hit(f, src="203.0.113.5", port=23)      # a busy scanner can't fill the page
     first = f.since(None)
-    assert len(first["events"]) == 30 and first["cursor"] == 40  # enough to fill the side panel
-    f.add("ok", "203.0.113.50", "NPM 443 NAT", 1, 2, "US")
-    assert [e["src"] for e in f.since(40)["events"]] == ["203.0.113.50"]
-    assert len(f.since(99)["events"]) == 30  # page outlived a restart
+    srcs = [e["src"] for e in first["events"]]
+    assert len(srcs) == 30 and len(set(srcs)) == 30 and srcs[-1] == "203.0.113.5"
+    assert first["events"][-1]["seen"] == 51 and first["cursor"] == 90
+    hit(f, "ok", src="203.0.113.50", port=443)
+    assert [e["src"] for e in f.since(90)["events"]] == ["203.0.113.50"]
+    assert len(f.since(999)["events"]) == 30    # page outlived a restart
 
 
-def test_events_carry_city_and_network():
+def test_events_carry_what_why_city_and_network():
     f = WallFeed()
-    f.add("fw", "203.0.113.7", "tcp/22", 1, 2, "NL", city="Amsterdam")
-    f.add("ban", "203.0.113.8", "ssh-bf", 1, 2, "NL", asn="EXAMPLE-NET")
-    a, b = f.since(0)["events"]
-    assert (a["city"], a["asn"], b["city"], b["asn"]) == ("Amsterdam", None, None, "EXAMPLE-NET")
+    f.add("fw", "203.0.113.7", "tcp/23 telnet", "rule: Block All Traffic", 1, 2, "NL", city="Amsterdam",
+          asn="AS64500 EXAMPLE-NET", port=23)
+    (e,) = f.since(0)["events"]
+    assert (e["what"], e["why"], e["city"], e["asn"]) == ("tcp/23 telnet", "rule: Block All Traffic", "Amsterdam",
+                                                           "AS64500 EXAMPLE-NET")
 
 
 def test_buffer_and_responses_are_capped():
     f = WallFeed(cap=50)
     for i in range(300):
-        f.add("fw", f"src{i}", "tcp/22", 1, 2, "NL")
+        hit(f, src=f"src{i}")
     assert len(f.since(0, limit=200)["events"]) == 50
     big = WallFeed()
     for i in range(300):
-        big.add("fw", f"src{i}", "tcp/22", 1, 2, "NL")
+        hit(big, src=f"src{i}")
     events = big.since(0)["events"]
     assert len(events) == 200 and events[0]["seq"] == 1  # oldest first, the rest on the next poll
+
+
+def test_scenarios_and_crowdsec_reasons_in_words():
+    assert scenario_words("crowdsecurity/ssh-bf") == "ssh brute force"
+    assert scenario_words("crowdsecurity/http-probing") == "http probing"
+    assert scenario_words("crowdsecurity/CVE-2017-9841") == "CVE-2017-9841"
+    assert crowdsec_why("ban", 1000.0, 1000.0 + 4 * 3600 - 30, 12, "") == "ban 4 h · 12 events"
+    assert crowdsec_why("ban", 1000.0, 1000.0 + 1800, 1, "") == "ban 30 min · 1 event"
+    assert crowdsec_why("ban", 1000.0, None, 3, "") == "ban · 3 events"
+    assert crowdsec_why("waf", 1000.0, None, 1, "/wp-login.php") == "blocked · /wp-login.php"
+    assert crowdsec_why("waf", 1000.0, None, 5, "") == "blocked · 5 events"
 
 
 def test_pull_crowdsec_maps_categories_and_never_replays(tmp_path):
@@ -223,8 +313,9 @@ def test_pull_crowdsec_maps_categories_and_never_replays(tmp_path):
     store.upsert(crowdsec_alerts()[1:], now=time.time() + 1)
     assert f.pull_crowdsec(store) == 1  # the flagged one isn't for the wall
     (event,) = f.since(0)["events"]
-    assert (event["category"], event["src"], event["label"]) == ("waf", "203.0.113.22", "vpatch-env-access")
-    assert (event["cn"], event["asn"]) == ("NL", "EXAMPLE-NET")
+    assert (event["category"], event["src"], event["what"], event["why"]) == (
+        "waf", "203.0.113.22", "vpatch env access", "blocked · /.env")
+    assert (event["cn"], event["asn"], event["seen"]) == ("NL", "AS64500 EXAMPLE-NET", 1)
 
 
 class FakeGeo:
@@ -237,17 +328,32 @@ class FakeGeo:
     def city(self, ip):
         return self.places.get(ip, (None, None, None, None))[3]
 
+    def asn(self, ip):
+        return "AS64511 DB-IP-NET" if ip in self.places else None
+
 
 def test_pull_crowdsec_places_sources_with_the_same_database_as_unifi(tmp_path):
     store = Store(str(tmp_path / "a.db"))
     f = WallFeed()
     f.pull_crowdsec(store)
-    store.upsert([alert(1, decision=BAN, ip="203.0.113.21"), alert(2, ip="203.0.113.22", cn="FI")], now=time.time() + 1)
+    store.upsert([alert(1, decision=BAN, ip="203.0.113.21"), alert(2, ip="203.0.113.22", cn="FI")], now=NOW + 1)
     geo = FakeGeo({"203.0.113.22": (40.7, -74.2, "US", "Newark")})  # DB-IP knows .22 only
-    assert f.pull_crowdsec(store, geo=geo) == 2
+    assert f.pull_crowdsec(store, geo=geo, asn_db=geo) == 2
     known, unknown = sorted(f.since(0)["events"], key=lambda e: e["src"], reverse=True)
     assert (known["lat"], known["lon"], known["cn"], known["city"]) == (40.7, -74.2, "US", "Newark")
     assert unknown["src"] == "203.0.113.21" and unknown["cn"] == "NL" and unknown["city"] is None  # CrowdSec's place
+    assert unknown["why"].startswith("ban 4 h") and known["asn"] == "AS64500 EXAMPLE-NET"  # CrowdSec's AS first
+
+
+def test_pull_crowdsec_falls_back_to_db_ip_for_the_network(tmp_path):
+    store = Store(str(tmp_path / "a.db"))
+    f = WallFeed()
+    f.pull_crowdsec(store)
+    a = alert(1, ip="203.0.113.22")
+    a["source"].pop("as_name"), a["source"].pop("as_number")
+    store.upsert([a], now=time.time() + 1)
+    f.pull_crowdsec(store, asn_db=FakeGeo({"203.0.113.22": (1, 2, "US", None)}))
+    assert f.since(0)["events"][0]["asn"] == "AS64511 DB-IP-NET"
 
 
 def test_wall_totals(tmp_path):
@@ -286,7 +392,7 @@ def test_config_reads_wall_settings(monkeypatch):
 def test_wall_api(tmp_path):
     store = Store(str(tmp_path / "a.db"))
     feed = WallFeed()
-    feed.add("fw", "203.0.113.7", "tcp/22", 52.4, 4.9, "NL")
+    feed.add("fw", "203.0.113.7", "tcp/22 ssh", "rule: Block All Traffic", 52.4, 4.9, "NL", port=22)
     server = serve(0, store, Snapshot(), "", 90 * 24, {"revision": "test"}, host="127.0.0.1", feed=feed,
                    home={"lat": 40.5, "lon": -73.9})
     base = f"http://127.0.0.1:{server.server_address[1]}"

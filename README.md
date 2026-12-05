@@ -65,23 +65,42 @@ internet flies from where it came from to home and bursts on arrival, coloured b
 |---|---|---|
 | red | banned by CrowdSec | CrowdSec alerts with a decision |
 | orange | blocked by the web firewall | CrowdSec AppSec blocks without a ban |
-| magenta | dropped by the UniFi firewall | the UDM's firewall syslog (`Block All Traffic` drops) |
-| cyan | allowed in | the UDM's firewall syslog (port forwards with logging on) |
+| purple | dropped by the UniFi firewall | the UDM's firewall syslog (`Block All Traffic` drops) |
+| teal | allowed in | the UDM's firewall syslog (port forwards with logging on) |
 
-The panel on the right lists the latest connections, newest first, each row appearing as its arc
-launches: the time, the source address, its city and country, the decision (banned, WAF blocked,
-FW dropped, allowed in), the detail (CrowdSec's scenario, the dropped protocol/port, or the port
-forward's name) and, for CrowdSec alerts, the source's network. A page that has just opened lists
-the last 30. The bar under the map counts each colour over the last 24 hours. One source draws one arc per ten minutes, unless it's caught doing something
-worse (a magenta arc can be followed by a red one once CrowdSec's sync sees the same address). A
+The panel on the right lists the latest connections, newest first, one row per source, appearing as
+its arc launches. Each row has three lines:
+
+```
+10:18:04 PM  203.0.113.76  ×14                                  Berngau, DE
+[FW DROPPED]  tcp/23 telnet                       rule: Block All Traffic
+AS24940 Hetzner Online           14× in 24 h · 6 ports tried · first 9:12 AM
+```
+
+- **Line 1:** the time (12-hour, the screen's own time zone), the source address, how many times it
+  was seen in the last 24 hours, and its city and country.
+- **Line 2:** the decision (banned, WAF blocked, FW dropped, allowed in), what was hit and why:
+  - a UniFi drop: the protocol and port, named when it's a well-known one, and the firewall rule;
+  - a port forward: the port and the forward's name;
+  - CrowdSec: the scenario in words, with the ban's length and event count, or the blocked path.
+- **Line 3:** the network (AS number and owner), and the source's last 24 hours: times seen, distinct
+  ports tried and when it was first seen, or "first visit".
+
+A source that's already listed doesn't get a second row: its row updates and moves to the top. The
+history is kept in the agent's memory and starts over when it restarts. A page that has just opened
+lists the latest 30 sources. The bar under the map counts each colour over the last 24 hours. One
+source draws one arc per ten minutes, unless it's caught doing something worse (a purple arc can be
+followed by a red one once CrowdSec's sync sees the same address). A
 burst is paced: arcs launch at most six a second, the UniFi drops give way first when more than a
 dozen are waiting, and at most 60 fly at once; every hit is still counted. The page shows
 "reconnecting…" while the agent is unreachable, picks up where it left off, and reloads itself at
-04:00 every night.
+4 AM every night.
 
 UniFi sources are placed with a local copy of [DB-IP](https://db-ip.com)'s free "IP to City Lite"
-database (CC BY 4.0; the wall credits it under the map). The agent downloads it to the data volume on
-first start and refreshes it every `GEOIP_REFRESH_DAYS` (30); no lookup leaves the agent. An address
+database, and their network comes from its "IP to ASN Lite" one (both CC BY 4.0; the wall credits
+DB-IP under the map). The agent downloads them to the data volume on first start and refreshes them
+every `GEOIP_REFRESH_DAYS` (30); no lookup leaves the agent. CrowdSec alerts keep CrowdSec's own
+network and fall back to DB-IP's. An address
 it can't place is counted but not drawn. Home is `HOME_LAT` / `HOME_LON`; town-level precision is
 plenty. Until they're set, home sits centre-right with a note saying so.
 

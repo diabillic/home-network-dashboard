@@ -32,6 +32,7 @@ INTERNAL_NETS = tuple(ipaddress.ip_network(n) for n in (
 
 TAG = re.compile(r"\[([A-Z0-9_]+)-([A-Z]+)-\d+\]")
 DESCR = re.compile(r'DESCR="([^"]*)"')
+CHAIN_PREFIX = re.compile(r"^\[[^\]]*\]\s*")  # "[WAN_LOCAL]Block All Traffic" -> "Block All Traffic"
 FORWARD = re.compile(r"^PortForward DNAT \[(.+)\]$")
 FIELD = {k: re.compile(rf"\b{k}=(\S+)") for k in ("SRC", "DPT", "PROTO")}
 
@@ -40,7 +41,16 @@ FIELD = {k: re.compile(rf"\b{k}=(\S+)") for k in ("SRC", "DPT", "PROTO")}
 class Hit:
     category: str  # fw (dropped at the gateway) or ok (let in by a port forward)
     src: str
-    label: str  # tcp/8080, or the port forward's name
+    proto: str  # tcp, udp, ...
+    port: int
+    rule: str  # the firewall rule's name, or the port forward's; "" when the line has none
+
+    @property
+    def why(self) -> str:
+        """`rule: Block All Traffic` or `forward: NPM 443 NAT`, for the wall."""
+        if not self.rule:
+            return ""
+        return f"rule: {self.rule}" if self.category == "fw" else f"forward: {self.rule}"
 
 
 def is_internet(ip: str) -> bool:
@@ -58,14 +68,18 @@ def parse_line(line: str) -> Hit | None:
     fields = {k: (m.group(1) if (m := rx.search(line)) else None) for k, rx in FIELD.items()}
     if not fields["SRC"] or not fields["DPT"] or not fields["PROTO"] or not is_internet(fields["SRC"]):
         return None
+    try:
+        port = int(fields["DPT"])
+    except ValueError:
+        return None
     chain, action = tag.groups()
+    proto, descr = fields["PROTO"].lower(), DESCR.search(line)
     if chain.startswith("WAN") and action in ("D", "R"):
-        return Hit("fw", fields["SRC"], f"{fields['PROTO'].lower()}/{fields['DPT']}")
+        return Hit("fw", fields["SRC"], proto, port, CHAIN_PREFIX.sub("", descr.group(1)) if descr else "")
     if chain == "PREROUTING" and action == "DNAT":
-        descr = DESCR.search(line)
         forward = FORWARD.match(descr.group(1)) if descr else None
         if forward:
-            return Hit("ok", fields["SRC"], forward.group(1))
+            return Hit("ok", fields["SRC"], proto, port, forward.group(1))
     return None
 
 

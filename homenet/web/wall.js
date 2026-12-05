@@ -1,8 +1,9 @@
 "use strict";
 // The wall: a live map for a screen on the wall, with the latest connections listed beside it. Each
 // connection from the internet flies from where it came from to home and bursts on arrival, coloured
-// by what happened to it; its row (time, source, place, decision, detail) appears as its arc launches.
-// Polls /api/wall/live every 2 s and /api/wall/totals every minute; paced so a burst stays readable.
+// by what happened to it; its row (time, source, place, decision, what and why, network, its last 24 h)
+// appears as its arc launches. One row per source: a repeat updates its row and moves it to the top
+// without flying again (the agent marks those fly: false). Polls /api/wall/live every 2 s and /api/wall/totals every minute; paced so a burst stays readable.
 (async () => {
   const CATS = {
     ban: { label: "banned", decision: "BANNED", color: "#c46172" },
@@ -11,7 +12,8 @@
     ok: { label: "allowed in", decision: "ALLOWED IN", color: "#5ea7ab" },
   };
   const LIVE_MS = 2000, TOTALS_MS = 60000;
-  const SPREAD_MS = 2000, PER_SECOND = 6, QUEUE_MAX = 12, ALIVE_MAX = 60, FEED_ROWS = 40;
+  const SPREAD_MS = 2000, PER_SECOND = 6, QUEUE_MAX = 12, ALIVE_MAX = 60, FEED_ROWS = 20;
+  const STRENGTH = { ban: 0, waf: 1, fw: 2, ok: 3 }; // strongest first, as the agent ranks them
   const FLY_MS = 1500, BURST = 0.6; // an arc flies for FLY_MS, then bursts for BURST * FLY_MS
   const NO_HOME = [65, 12]; // centre-right of the map, until HOME_LAT / HOME_LON are set
 
@@ -52,22 +54,35 @@
   let liveOk = true, totalsOk = true;
   const showBadge = () => { badge.hidden = liveOk && totalsOk; };
 
-  const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour12: false });
+  const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
+  const hm = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+  const history = (e) => !(e.seen > 1) ? "first visit"
+    : `${e.seen}× in 24 h` + (e.ports > 1 ? ` · ${e.ports} ports tried` : "") + ` · first ${hm(e.first)}`;
+  const bySrc = new Map(); // source -> its row
   const span = (cls, text, title) => {
     const el = document.createElement("span");
     el.className = cls; el.textContent = text || ""; if (title) el.title = title;
     return el;
   };
   const line = (...parts) => { const d = document.createElement("div"); d.className = "line"; d.append(...parts); return d; };
-  function toFeed(e, fresh = true) { // a row in the panel, newest on top
+  function toFeed(e, fresh = true) { // the source's row, moved to the top
     const cat = CATS[e.category] ? e.category : "fw";
-    const li = document.createElement("li");
-    li.className = `cat-${cat}` + (fresh ? " new" : "");
+    let li = bySrc.get(e.src);
+    if (li && li.seq > e.seq) return; // a newer event already updated it
     const where = [e.city, e.cn].filter(Boolean).join(", ") || "unknown";
-    li.append(line(span("time", clock(e.at)), span("ip", e.src, e.src), span("where", where, where)),
-              line(span("pill", CATS[cat].decision), span("detail", e.label, e.label), span("asn", e.asn, e.asn)));
+    const top = line(span("time", clock(e.at)), span("ip", e.src, e.src),
+                     e.seen > 1 ? span("times", `×${e.seen}`) : span("times none", ""), span("where", where, where));
+    const bottom = line(span("asn", e.asn || "network unknown", e.asn), span("hist", history(e)));
+    if (!li) { li = document.createElement("li"); li.src = e.src; bySrc.set(e.src, li); }
+    if (!li.cat || STRENGTH[cat] <= STRENGTH[li.cat]) { // a weaker repeat keeps the stronger decision shown
+      li.cat = cat; li.className = `cat-${cat}`;
+      li.decision = line(span("pill", CATS[cat].decision), span("detail", e.what, e.what), span("why", e.why, e.why));
+    }
+    li.seq = e.seq;
+    li.replaceChildren(top, li.decision, bottom);
+    if (fresh) { li.classList.remove("new"); void li.offsetWidth; li.classList.add("new"); } // restart the glow
     rows.prepend(li);
-    while (rows.children.length > FEED_ROWS) rows.lastElementChild.remove();
+    while (rows.children.length > FEED_ROWS) { bySrc.delete(rows.lastElementChild.src); rows.lastElementChild.remove(); }
   }
 
   function trim(now) {
@@ -111,7 +126,11 @@
       const restarted = !first && data.cursor < cursor; // the agent restarted: start again from its cursor
       cursor = data.cursor;
       if (first || restarted) data.events.forEach((e) => toFeed(e, false)); // a fresh start: list them, don't fly them
-      else if (data.events.length) enqueue(data.events, performance.now());
+      else if (data.events.length) {
+        data.events.filter((e) => e.fly === false).forEach((e) => toFeed(e)); // repeats: the row, no arc
+        const flying = data.events.filter((e) => e.fly !== false);
+        if (flying.length) enqueue(flying, performance.now());
+      }
       liveOk = true;
     } catch (_) { liveOk = false; }
     showBadge();
@@ -200,7 +219,7 @@
     ctx.beginPath(); ctx.arc(x + 3 * u, y + 6 * u, 3 * u, 0, 7); ctx.fill();
     ctx.fillStyle = "#b87582"; ctx.fillText("LIVE", x + 12 * u, y);
     ctx.fillStyle = "#53637f"; ctx.textAlign = "right";
-    ctx.fillText(new Date().toLocaleTimeString(), W - 14 * u, y); ctx.textAlign = "left";
+    ctx.fillText(new Date().toLocaleTimeString([], { hour12: true }), W - 14 * u, y); ctx.textAlign = "left";
   }
 
   function totals() {
