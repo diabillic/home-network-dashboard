@@ -115,9 +115,9 @@ def main() -> None:
     notifier = Notifier(cfg.notify_urls, cfg.renotify_hours, state, cfg.bot_alert_url, cfg.bus_token)
     runtime = Runtime("crowdsec", revision=_revision())
     health.reset()
-    feed = WallFeed()
+    feed, geo = WallFeed(), None
     if not args.once:
-        start_wall(cfg, feed)
+        geo = start_wall(cfg, feed)
         info = {"revision": runtime.revision[:12], "pollSeconds": cfg.poll_seconds,
                 "retentionDays": cfg.retention_days, "lapiUrl": cfg.lapi_url}
         home = {"lat": cfg.home_lat, "lon": cfg.home_lon} if cfg.home_lat is not None and cfg.home_lon is not None else None
@@ -143,7 +143,7 @@ def main() -> None:
         except Exception:  # keep the daemon alive; next cycle may succeed
             log.exception("Sync crashed")
         try:  # apart from the sync, so UniFi's counts are kept while CrowdSec is down
-            feed.pull_crowdsec(store)
+            feed.pull_crowdsec(store, city=geo.city if geo else None)
             store.add_wall_counts(feed.drain_counts())
         except Exception:
             log.exception("Wall update failed")
@@ -154,7 +154,7 @@ def main() -> None:
         runtime.wake.clear()
 
 
-def start_wall(cfg: Config, feed: WallFeed) -> None:
+def start_wall(cfg: Config, feed: WallFeed) -> GeoIP:
     """The UniFi side of the wall: the GeoIP database (checked daily, downloaded when due) and the
     syslog listener, which places each hit and adds it to the feed. Off without SYSLOG_ALLOW."""
     geo = GeoIP(cfg.geoip_path, cfg.geoip_refresh_days)
@@ -166,12 +166,13 @@ def start_wall(cfg: Config, feed: WallFeed) -> None:
     threading.Thread(target=refresh, name="geoip", daemon=True).start()
     if not cfg.syslog_allow:
         log.info("Wall: UniFi syslog off (SYSLOG_ALLOW is empty)")
-        return
+        return geo
 
     def sink(hit, at: float) -> None:
-        feed.add(hit.category, hit.src, hit.label, *geo.locate(hit.src), at=at)
+        feed.add(hit.category, hit.src, hit.label, *geo.locate(hit.src), at=at, city=geo.city(hit.src))
     SyslogListener(cfg.syslog_port, cfg.syslog_allow, sink).start()
     log.info("Wall: UniFi syslog on udp/%s from %s", cfg.syslog_port, ", ".join(cfg.syslog_allow))
+    return geo
 
 
 def _revision() -> str:

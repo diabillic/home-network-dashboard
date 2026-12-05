@@ -131,6 +131,16 @@ def test_locate_uses_city_then_country_centroid(tmp_path):
     assert g.locate("203.0.113.9") == (None, None, None)
 
 
+def test_city_names_the_place_when_the_database_knows_it(tmp_path):
+    reader = FakeReader({"203.0.113.7": {"city": {"names": {"en": "Amsterdam", "de": "Amsterdam"}}},
+                         "203.0.113.8": {"country": {"iso_code": "DE"}}})
+    (tmp_path / "c.mmdb").write_bytes(b"x")
+    g = GeoIP(str(tmp_path / "c.mmdb"), open_reader=lambda p: reader)
+    assert g.city("203.0.113.7") == "Amsterdam"
+    assert g.city("203.0.113.8") is None and g.city("203.0.113.9") is None and g.city("junk") is None
+    assert GeoIP(str(tmp_path / "none.mmdb")).city("203.0.113.7") is None  # no database yet
+
+
 def test_a_broken_database_file_is_survived(tmp_path):
     (tmp_path / "c.mmdb").write_bytes(b"not a database")
 
@@ -176,13 +186,21 @@ def test_events_without_coordinates_are_counted_not_drawn():
 
 def test_since_resets_a_cursor_from_the_future():
     f = WallFeed()
-    for i in range(10):
+    for i in range(40):
         f.add("fw", f"203.0.113.{i}", "tcp/22", 1, 2, "NL")
     first = f.since(None)
-    assert len(first["events"]) == 6 and first["cursor"] == 10
+    assert len(first["events"]) == 30 and first["cursor"] == 40  # enough to fill the side panel
     f.add("ok", "203.0.113.50", "NPM 443 NAT", 1, 2, "US")
-    assert [e["src"] for e in f.since(10)["events"]] == ["203.0.113.50"]
-    assert len(f.since(99)["events"]) == 6  # page outlived a restart
+    assert [e["src"] for e in f.since(40)["events"]] == ["203.0.113.50"]
+    assert len(f.since(99)["events"]) == 30  # page outlived a restart
+
+
+def test_events_carry_city_and_network():
+    f = WallFeed()
+    f.add("fw", "203.0.113.7", "tcp/22", 1, 2, "NL", city="Amsterdam")
+    f.add("ban", "203.0.113.8", "ssh-bf", 1, 2, "NL", asn="EXAMPLE-NET")
+    a, b = f.since(0)["events"]
+    assert (a["city"], a["asn"], b["city"], b["asn"]) == ("Amsterdam", None, None, "EXAMPLE-NET")
 
 
 def test_buffer_and_responses_are_capped():
@@ -203,9 +221,10 @@ def test_pull_crowdsec_maps_categories_and_never_replays(tmp_path):
     f = WallFeed()
     assert f.pull_crowdsec(store) == 0  # first call only takes the cursor
     store.upsert(crowdsec_alerts()[1:], now=time.time() + 1)
-    assert f.pull_crowdsec(store) == 1  # the flagged one isn't for the wall
+    assert f.pull_crowdsec(store, city={"203.0.113.22": "Paris"}.get) == 1  # the flagged one isn't for the wall
     (event,) = f.since(0)["events"]
     assert (event["category"], event["src"], event["label"]) == ("waf", "203.0.113.22", "vpatch-env-access")
+    assert (event["city"], event["asn"]) == ("Paris", "EXAMPLE-NET")
 
 
 def test_wall_totals(tmp_path):

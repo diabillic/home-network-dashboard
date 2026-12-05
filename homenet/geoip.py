@@ -102,15 +102,25 @@ class GeoIP:
             return True
         return False
 
-    def locate(self, ip: str) -> tuple[float | None, float | None, str | None]:
-        """(lat, lon, country code): the city's coordinates, else the country's centroid, else nothing."""
+    def _record(self, ip: str) -> dict | None:
         with self.lock:
             reader = self.reader
         if reader is None:
-            return None, None, None
+            return None
         try:
-            rec = reader.get(ip) or {}
+            return reader.get(ip) or {}
         except Exception:  # a malformed address or a damaged file
+            return None
+
+    def city(self, ip: str) -> str | None:
+        """The city's English name, if the database has one."""
+        rec = self._record(ip) or {}
+        return ((rec.get("city") or {}).get("names") or {}).get("en") or None
+
+    def locate(self, ip: str) -> tuple[float | None, float | None, str | None]:
+        """(lat, lon, country code): the city's coordinates, else the country's centroid, else nothing."""
+        rec = self._record(ip)
+        if rec is None:
             return None, None, None
         cc = (rec.get("country") or {}).get("iso_code")
         loc = rec.get("location") or {}

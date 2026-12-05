@@ -17,7 +17,7 @@ CATEGORIES = ("ban", "waf", "fw", "ok")  # strongest first
 STRENGTH = {c: i for i, c in enumerate(CATEGORIES)}
 COUNTED = ("fw", "ok")  # kept in wall_counts; ban/waf come from the alerts table
 CROWDSEC = {"banned": "ban", "blocked": "waf"}  # "flagged" isn't for the wall
-FIRST_LOOK = 6  # events a page gets when it opens (the feed box), so it isn't empty
+FIRST_LOOK = 30  # events a page gets when it opens, enough to fill the side panel
 
 
 class WallFeed:
@@ -31,7 +31,7 @@ class WallFeed:
         self.lock = threading.Lock()
 
     def add(self, category: str, src: str, label: str, lat: float | None, lon: float | None, cn: str | None,
-            at: float | None = None) -> bool:
+            at: float | None = None, city: str | None = None, asn: str | None = None) -> bool:
         """Count the hit, and buffer it for drawing unless the source was drawn recently as strong or
         stronger, or it has no place on the map. True if buffered."""
         at = self.clock() if at is None else at
@@ -49,7 +49,7 @@ class WallFeed:
             self.seen[src] = (at, strength)
             self.seq += 1
             self.events.append({"seq": self.seq, "at": at, "category": category, "src": src, "label": label,
-                                "lat": lat, "lon": lon, "cn": cn})
+                                "lat": lat, "lon": lon, "cn": cn, "city": city, "asn": asn})
             return True
 
     def since(self, after: int | None, limit: int = 200) -> dict:
@@ -69,8 +69,9 @@ class WallFeed:
             self.pending.clear()
         return rows
 
-    def pull_crowdsec(self, store) -> int:
-        """Add the alerts CrowdSec's sync stored since the last call. The first call only takes the cursor."""
+    def pull_crowdsec(self, store, city=None) -> int:
+        """Add the alerts CrowdSec's sync stored since the last call. The first call only takes the cursor.
+        `city(ip)` names the source's city, when there's a GeoIP database to ask."""
         live = store.live(self.cs_cursor)
         first, self.cs_cursor = self.cs_cursor is None, live["cursor"]
         if first:
@@ -81,7 +82,8 @@ class WallFeed:
             if category is None:
                 continue
             label = (e.get("scenario") or "").rsplit("/", 1)[-1]
-            if self.add(category, e.get("source") or "", label, e.get("lat"), e.get("lon"), e.get("cn"),
-                        at=e.get("at")):
+            src = e.get("source") or ""
+            if self.add(category, src, label, e.get("lat"), e.get("lon"), e.get("cn"), at=e.get("at"),
+                        city=city(src) if city and src else None, asn=e.get("asName")):
                 added += 1
         return added

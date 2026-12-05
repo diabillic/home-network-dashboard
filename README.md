@@ -1,6 +1,6 @@
 # home-network-dashboard
 
-A small service that runs a local web dashboard for a home network: a full-screen live map of
+A small service that runs a local web dashboard for a home network: a live map of
 incoming connections and blocked threats for a wall screen (`/wall`, see below), and an analytics
 dashboard for a [CrowdSec](https://crowdsec.net) instance:
 alerts over time, where attacks come from (countries, networks, IPs), which scenarios and AppSec
@@ -57,8 +57,8 @@ fire, and only AppSec protects you. The dashboard shows a banner when that happe
 
 ## Wall map
 
-`/wall` is a full-screen live map for a screen on the wall (a browser in kiosk mode at 1920x1080 is
-the target). It needs no clicks; the dashboard's header links to it. Every connection from the
+`/wall` is a live map for a screen on the wall, with the latest connections listed beside it (a
+browser in kiosk mode at 1920x1080 is the target). It needs no clicks; the dashboard's header links to it. Every connection from the
 internet flies from where it came from to home and bursts on arrival, coloured by what happened:
 
 | Colour | Means | Source |
@@ -68,8 +68,11 @@ internet flies from where it came from to home and bursts on arrival, coloured b
 | magenta | dropped by the UniFi firewall | the UDM's firewall syslog (`Block All Traffic` drops) |
 | cyan | allowed in | the UDM's firewall syslog (port forwards with logging on) |
 
-A live feed of the latest six sits bottom-left, and the bar along the bottom counts each colour over
-the last 24 hours. One source draws one arc per ten minutes, unless it's caught doing something
+The panel on the right lists the latest connections, newest first, each row appearing as its arc
+launches: the time, the source address, its city and country, the decision (banned, WAF blocked,
+FW dropped, allowed in), the detail (CrowdSec's scenario, the dropped protocol/port, or the port
+forward's name) and, for CrowdSec alerts, the source's network. A page that has just opened lists
+the last 30. The bar under the map counts each colour over the last 24 hours. One source draws one arc per ten minutes, unless it's caught doing something
 worse (a magenta arc can be followed by a red one once CrowdSec's sync sees the same address). A
 burst is paced: arcs launch at most six a second, the UniFi drops give way first when more than a
 dozen are waiting, and at most 60 fly at once; every hit is still counted. The page shows
@@ -77,7 +80,7 @@ dozen are waiting, and at most 60 fly at once; every hit is still counted. The p
 04:00 every night.
 
 UniFi sources are placed with a local copy of [DB-IP](https://db-ip.com)'s free "IP to City Lite"
-database (CC BY 4.0; the wall credits it bottom-right). The agent downloads it to the data volume on
+database (CC BY 4.0; the wall credits it under the map). The agent downloads it to the data volume on
 first start and refreshes it every `GEOIP_REFRESH_DAYS` (30); no lookup leaves the agent. An address
 it can't place is counted but not drawn. Home is `HOME_LAT` / `HOME_LON`; town-level precision is
 plenty. Until they're set, home sits centre-right with a note saying so.

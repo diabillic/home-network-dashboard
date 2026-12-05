@@ -1,6 +1,32 @@
-html, body { margin: 0; height: 100%; background: #04060c; overflow: hidden; cursor: none; }
-#wall { display: block; width: 100vw; height: 100vh; }
-.badge { position: fixed; top: 34px; right: 14px; padding: 3px 10px; border-radius: 999px;
+:root { --panel: max(480px, 38vw); --ban: #ff3b5c; --waf: #ff9f1c; --fw: #d65cff; --ok: #2de2e6; }
+html, body { margin: 0; height: 100%; background: #04060c; overflow: hidden; }
+#wall { position: fixed; left: 0; top: 0; display: block; width: calc(100vw - var(--panel)); height: 100vh; }
+
+#panel { position: fixed; right: 0; top: 0; width: var(--panel); height: 100vh; box-sizing: border-box;
+         display: flex; flex-direction: column; background: #060a14; border-left: 1px solid #14223a;
+         font: clamp(12px, .74vw, 22px)/1.3 ui-monospace, Consolas, monospace; color: #dbe6ff; }
+.phead { display: flex; justify-content: space-between; align-items: baseline; padding: .7em 1em .3em;
+         font-weight: 600; color: #9fb4d8; letter-spacing: .06em; text-transform: uppercase; }
+.phead .hint, .cols { font-weight: 400; color: #4a5d80; text-transform: none; letter-spacing: 0; }
+.cols { display: flex; justify-content: space-between; padding: 0 1em .4em; border-bottom: 1px solid #14223a; }
+#rows { list-style: none; margin: 0; padding: 0; flex: 1; overflow: hidden; }
+#rows li { padding: .3em 1em .35em calc(1em - 3px); border-left: 3px solid var(--c); border-bottom: 1px solid #0d1626; }
+#rows li:nth-child(n+16) { opacity: .75; }
+#rows li:nth-child(n+24) { opacity: .5; }
+#rows li.new { animation: arrive 2.5s ease-out; }
+@keyframes arrive { from { background: color-mix(in srgb, var(--c) 28%, transparent); } to { background: transparent; } }
+.line { display: flex; gap: 1em; white-space: nowrap; }
+.line > span { overflow: hidden; text-overflow: ellipsis; }
+.time { color: #6f84a8; flex: none; }
+.ip { color: #e8f0ff; flex: 0 1 auto; min-width: 9ch; }
+.where { color: #8aa0c6; flex: 1 1 0; text-align: right; }
+.pill { flex: none; min-width: 11ch; padding: 0 .5em; border-radius: 3px; text-align: center; font-weight: 600;
+        color: #04060c; background: var(--c); }
+.detail { color: var(--c); flex: 0 1 auto; }
+.asn { color: #4f6386; flex: 1 1 0; text-align: right; }
+.cat-ban { --c: var(--ban); } .cat-waf { --c: var(--waf); } .cat-fw { --c: var(--fw); } .cat-ok { --c: var(--ok); }
+
+.badge { position: fixed; top: 34px; right: calc(var(--panel) + 14px); padding: 3px 10px; border-radius: 999px;
          font: 12px ui-monospace, Consolas, monospace; color: #ffb3c0; background: rgba(90, 16, 32, .85);
          box-shadow: inset 0 0 0 1px #ff3b5c; }
 .badge[hidden] { display: none; }
