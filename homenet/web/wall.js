@@ -42,6 +42,7 @@
     canvas.width = W * DPR; canvas.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     u = Math.max(1, Math.min(W / 960, H / 720)); // text and boxes grow with the screen
     barH = 36 * u;
+    document.documentElement.style.setProperty("--bar", `${barH}px`); // the panel's footer matches it
     const top = 30 * u, mh = H - barH - top;
     s = Math.min(W / 360, mh / 138); ox = (W - 360 * s) / 2; oy = top + (mh - 138 * s) / 2;
   }
@@ -225,6 +226,7 @@
   function totals() {
     const y = H - barH;
     ctx.fillStyle = "rgba(8,14,28,.85)"; ctx.fillRect(0, y, W, barH);
+    ctx.fillStyle = "#14223a"; ctx.fillRect(0, y, W, 1); // the border the panel's list ends on
     ctx.font = font(11, "600"); ctx.textBaseline = "middle";
     const keys = Object.keys(CATS), cw = W / keys.length, my = y + barH / 2;
     keys.forEach((k, i) => {

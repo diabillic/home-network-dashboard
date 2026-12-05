@@ -10,6 +10,8 @@ html, body { margin: 0; height: 100%; background: #04060c; overflow: hidden; }
 .phead { padding-bottom: .55em; border-bottom: 1px solid #14223a; }
 .phead .hint { font-weight: 400; color: #5d7092; text-transform: none; letter-spacing: 0; }
 #rows { list-style: none; margin: 0; padding: 0; flex: 1; overflow: hidden; }
+.pfoot { flex: none; height: var(--bar, 44px); box-sizing: border-box; border-top: 1px solid #14223a;
+         background: rgba(8, 14, 28, .85); } /* the list ends here, level with the bar under the map */
 #rows li { padding: .55em 1em .6em calc(1em - 2px); border-left: 2px solid color-mix(in srgb, var(--c) 60%, transparent);
            border-bottom: 1px solid #0d1626; }
 #rows li:nth-child(n+10) { opacity: .75; }
