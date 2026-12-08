@@ -55,6 +55,8 @@ jobs:
 
       - name: Render agent.env
         env:
+          ALERT_RELAY_URL: ${{ vars.ALERT_RELAY_URL }}
+          ALERT_TOKEN: ${{ secrets.ALERT_TOKEN }}
           CROWDSEC_LAPI_URL: ${{ vars.CROWDSEC_LAPI_URL }}
           CROWDSEC_METRICS_URL: ${{ vars.CROWDSEC_METRICS_URL }}
           CROWDSEC_MACHINE_ID: ${{ vars.CROWDSEC_MACHINE_ID }}
@@ -86,7 +88,7 @@ jobs:
           mkdir -p stage/context
           cp -r homenet requirements.txt Dockerfile .dockerignore stage/context/
           (umask 077; : > stage/agent.env)
-          for v in CROWDSEC_LAPI_URL CROWDSEC_METRICS_URL CROWDSEC_MACHINE_ID POLL_SECONDS HISTORY_DAYS RETENTION_DAYS \
+          for v in ALERT_RELAY_URL ALERT_TOKEN CROWDSEC_LAPI_URL CROWDSEC_METRICS_URL CROWDSEC_MACHINE_ID POLL_SECONDS HISTORY_DAYS RETENTION_DAYS \
                    DOWN_MINUTES RENOTIFY_HOURS DASHBOARD_PORT AGENT_BUS_PORT BOT_ALERT_URL AGENT_BUS_TOKEN \
                    CROWDSEC_PASSWORD DASHBOARD_PASSWORD NOTIFY_URLS                    SYSLOG_PORT SYSLOG_ALLOW HOME_LAT HOME_LON GEOIP_REFRESH_DAYS UNIFI_MCP_URL UNIFI_SITE UNIFI_MCP_TOKEN; do
             if [ -n "${!v}" ]; then printf '%s=%s\n' "$v" "${!v}" >> stage/agent.env; fi
