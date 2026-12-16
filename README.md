@@ -187,10 +187,10 @@ the `homenet-dashboard-data` volume.
 | `BUS_HOST_PORT` | Optional. Host port for the agent bus when several agents share a host. The container still listens on `AGENT_BUS_PORT`. |
 | `SYSLOG_HOST_PORT` | Optional. Host UDP port for the UDM's syslog, e.g. `5514`, published as `/udp`. The container listens on `SYSLOG_PORT` (5514). |
 
-To prepare a Docker host, run `deploy/docker-host.sh` from the dockerfile-agent repository. It
+To prepare a Docker host, run `deploy/docker-host.sh` from the dockerfile repository. It
 installs `agent-deploy`, creates the `deploy` user, allows only the given runners in, and turns
 on unattended security upgrades. The LXC deployment (`deploy/provision.sh`, systemd unit in
-`deploy/lxc/homenet-dashboard-install`) still works as an alternative and is what dockerfile-agent
+`deploy/lxc/homenet-dashboard-install`) still works as an alternative and is what dockerfile
 generates the Dockerfile from.
 
 ### Self-hosted runners and public repositories
